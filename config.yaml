@@ -69,11 +69,16 @@ preprocessing:
   no_history_ratio: 10                                # gap_ratio with < 2 past purchases: ~99th percentile ("very late")
 
   imputation:                                         # as in class 10
-    numeric_strategy: "median"                     # median | mean | knn | iterative | random_forest (notebook 04, Section 3)
+    numeric_strategy: "median"                        # median | mean | knn | iterative | random_forest (chosen in notebook 04, Section 4)
     n_neighbors: 5                                    # knn
     max_iter: 10                                      # iterative, random_forest
     n_estimators: 50                                  # random_forest
     random_state: 42                                  # seed for iterative and random_forest (reproducible)
+
+  anomaly:                                            # class 12: optional anomaly score, the last preprocessing step
+    method: "none"                                    # none | isolation_forest | lof (chosen in notebook 04, Section 4)
+    n_neighbors: 20                                   # lof: larger than the largest group of identical rows
+    random_state: 42
 
 feature_selection:                                    # class 08, Section 6
   enabled: true

@@ -1,5 +1,6 @@
 """Checks for the preprocessor. Run from the repo root: python tests/check_preprocessor.py"""
 import copy
+import time
 import sys
 from pathlib import Path
 
@@ -81,3 +82,17 @@ for col in ["customer_tenure_days", "Total a Pagar"]:
     changed = int(((after[col] != before[col]) & before[col].notna()).sum())
     print(f"   {col:22s} in cap_columns: {col in config['cap_columns']} | values changed by capping: {changed} | "
           f"max before: {before[col].max():.0f} -> after: {after[col].max():.0f}")
+
+print("8) anomaly score as the last step (class 12): fit on train, transform test")
+for method in ["isolation_forest", "lof"]:
+    options = dict(config, anomaly={**config["anomaly"], "method": method})
+    start = time.perf_counter()
+    fitted = build_preprocessor(options).fit(train)
+    seconds = time.perf_counter() - start
+    out = fitted.transform(test)
+    extra = [col for col in out.columns if col not in test_out.columns]
+    print(f"   {method:16s} fit: {seconds:.1f} s | rows: {len(out)} (test: {len(test)}) | extra columns: {extra} | "
+          f"NaN: {out.isna().sum().sum()}")
+# LOF needs n_neighbors larger than the largest group of identical rows (class 12, Section 4)
+_, group_sizes = np.unique(build_preprocessor(config).fit_transform(train).round(6).to_numpy(), axis=0, return_counts=True)
+print(f"   largest group of identical training rows: {group_sizes.max()} (n_neighbors: {config['anomaly']['n_neighbors']})")
