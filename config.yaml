@@ -1,26 +1,31 @@
 data:
-  path: "data/compas_two_year_recidivism.csv"
-  target: "two_year_recid"
-  sensitive_attr: "race"          # excluded from model features, used only to audit fairness
-  drop_columns: ["id", "decile_score", "score_text"]  # identifiers / COMPAS's own score, not our model's inputs
-
-test_set:
-  size: 0.2
-  random_state: 42
+  train_path: "data/train.csv"
+  test_path: "data/test.csv"            # the Kaggle rows: predicted only, never used to train or to choose
+  customers_path: "data/clientes.csv"   # customer table, joined on customer_id (for island_missing)
+  id_column: "ID"                       # row identifier, also the Kaggle submission key
+  customer_column: "customer_id"
+  date_column: "purchase_date"
+  target: "repeat_purchase_90d"
+  # Never model inputs. spend_next_90d is the regression target (guidelines: never a classification feature)
+  never_features: ["ID", "customer_id", "purchase_date", "spend_next_90d"]
 
 cv:
-  n_splits: 10
-  shuffle: true
-  random_state: 42
-  metrics: ["accuracy", "balanced_accuracy", "precision", "recall", "f1", "fbeta_2", "roc_auc", "average_precision"]
-  selection_metric: "f1" 
-  n_jobs: 1   
-
-validation:
+  # test.csv holds later purchases, so validation follows purchase_date too: train on the earlier
+  # purchases, validate on the next block. Random folds would train on a customer's future.
+  type: "time"                          # time | kfold
   n_splits: 3
-  initial_train_fraction: 0.6
+  initial_train_fraction: 0.6           # first fold trains on the earliest 60% of the rows
+  # Labels of the last 90 days before a validation block look into that block, so those rows are not
+  # training examples. Their purchase itself (date, amounts, categories) is already known, so it can
+  # still serve as purchase history when cleaning the validation rows (targets dropped). The real split
+  # does the same: test.csv starts 98 days after the last train purchase.
   label_horizon_days: 90
-  imputation_strategies: [median, mean, knn, iterative, random_forest]
+  gap_rows_as_history: true
+  random_state: 42                      # kfold only
+  metrics: ["accuracy", "balanced_accuracy", "precision", "recall", "f1", "fbeta_2", "roc_auc", "average_precision"]
+  selection_metric: "f1"                # the Kaggle competition scores F1 (positive class: repeat_purchase_90d = 1)
+  n_jobs: 1
+  imputation_strategies: [median, mean, knn, iterative, random_forest]   # compared in notebook 04, Section 4
 
 preprocessing:
   # Never features: ID, customer_id, purchase_date, repeat_purchase_90d, spend_next_90d
@@ -102,10 +107,11 @@ model:
   # dummy:                  {random_state: 42}
   # xgboost:                {n_estimators: 300, learning_rate: 0.05, max_depth: 4, random_state: 42, n_jobs: -1}
 
-  tuning:
+
+tuning:
   enabled: true
   n_trials: 15
-  n_splits: 10                                       # folds that score each candidate
+  n_splits: 3                                        # inner folds that score each candidate (same type as cv)
   random_state: 42                                  # seeds the sampler and those folds
   # Keys are Pipeline parameter names. Types: int / float (low, high, log) or categorical (choices).
   # Ensembles take minutes per run: use a small n_trials while testing.
@@ -160,4 +166,5 @@ model:
 output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   model_path: "models/model.joblib"                 # the final fitted pipeline, used by predict.py (overwritten each run)
+  submission_path: "submissions/submission.csv"   # ID, repeat_purchase_90d (sample_submission.csv format)
   scoreboard: "results/runs.csv"   # one row per run; delete it when the data, cleaning or folds change
