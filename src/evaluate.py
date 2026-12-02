@@ -1,48 +1,113 @@
-"""Evaluation -- single train/test split, no cross-validation (yet)."""
+"""Evaluation on prepared time-based folds, with a decision threshold.
+
+The model gives a probability of a repeat purchase; the decision is "repeat" when that
+probability is at least the threshold. Threshold metrics (accuracy, precision, recall, F1,
+F-beta) depend on it; roc_auc and average_precision use the probabilities and do not.
+"""
+from functools import partial
+
 import numpy as np
 import pandas as pd
 from scipy import stats
-from sklearn.metrics import classification_report, confusion_matrix, fbeta_score, get_scorer, make_scorer
-from sklearn.model_selection import cross_validate
+from sklearn.base import clone
+from sklearn.metrics import (
+    accuracy_score, average_precision_score, balanced_accuracy_score, classification_report,
+    confusion_matrix, f1_score, fbeta_score, precision_score, recall_score, roc_auc_score,
+)
 
-def build_scorers(metrics: list) -> dict:
-    """
-    {name: scorer} for scikit-learn metric names (`accuracy`, `roc_auc`, ...), plus `fbeta_<beta>`
-    (e.g. `fbeta_2`: recall weighted twice as much as precision).
-    """
-    scorers = {}
-    for name in metrics:
-        if name.startswith("fbeta_"):
-            scorers[name] = make_scorer(fbeta_score, beta=float(name.split("_", 1)[1]), zero_division=0)
-        else:
-            scorers[name] = get_scorer(name)
-    return scorers
+PROBABILITY_METRICS = {"roc_auc": roc_auc_score, "average_precision": average_precision_score}
+DECISION_METRICS = {
+    "accuracy": accuracy_score,
+    "balanced_accuracy": balanced_accuracy_score,
+    "precision": partial(precision_score, zero_division=0),
+    "recall": partial(recall_score, zero_division=0),
+    "f1": partial(f1_score, zero_division=0),
+}
 
-def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric: str, n_jobs: int = 1):
-    """
-    Fits a fresh copy of `pipeline` (preprocessing included) on each fold's training part and
-    scores it on that fold's validation part, on every metric in `scorers`.
 
-    Returns (fold_scores, oof_proba):
-      - fold_scores: one row per fold with the validation score of every metric, plus the
-        train score and train-validation gap of `selection_metric`;
-      - oof_proba: out-of-fold probability of the positive class for every row, from the
-        fold model that did not train on it. `cv` must be a partition (each row validated
-        exactly once).
-    """
-    scores = cross_validate(pipeline, X, y, cv=cv, scoring=scorers, return_train_score=True,
-                            return_estimator=True, return_indices=True, n_jobs=n_jobs)
-    fold_scores = pd.DataFrame({"fold": range(1, cv.get_n_splits() + 1)})
-    fold_scores["train"] = scores[f"train_{selection_metric}"]
-    fold_scores["validation"] = scores[f"test_{selection_metric}"]
-    fold_scores["gap"] = fold_scores["train"] - fold_scores["validation"]
-    for name in scorers:
-        fold_scores[name] = scores[f"test_{name}"]
+def metric(name):
+    """(function, uses_threshold) for a metric name; `fbeta_<beta>` weighs recall beta times
+    as much as precision (fbeta_2: twice)."""
+    if name in PROBABILITY_METRICS:
+        return PROBABILITY_METRICS[name], False
+    if name in DECISION_METRICS:
+        return DECISION_METRICS[name], True
+    if name.startswith("fbeta_"):
+        return partial(fbeta_score, beta=float(name.split("_", 1)[1]), zero_division=0), True
+    raise ValueError(f"Unknown metric: {name}. Options: {list(PROBABILITY_METRICS) + list(DECISION_METRICS)} "
+                     "or fbeta_<beta>")
 
-    oof_proba = np.empty(len(X))
-    for model, val_idx in zip(scores["estimator"], scores["indices"]["test"]):
-        oof_proba[val_idx] = model.predict_proba(X.iloc[val_idx])[:, 1]
-    return fold_scores, oof_proba
+
+def score(name, y_true, proba, threshold):
+    """The metric `name` for probabilities `proba`, deciding "repeat" when proba >= threshold."""
+    function, uses_threshold = metric(name)
+    return function(y_true, (proba >= threshold).astype(int)) if uses_threshold else function(y_true, proba)
+
+
+def threshold_grid(threshold_config):
+    grid = threshold_config.get("grid", {})
+    return np.round(np.arange(grid.get("low", 0.05), grid.get("high", 0.95) + 1e-9, grid.get("step", 0.01)), 4)
+
+
+def choose_threshold(y_true, proba, selection_metric, threshold_config):
+    """The threshold to use: the grid value with the best `selection_metric` on these
+    (validation) predictions when threshold.optimize is true, otherwise threshold.default.
+    Metrics that don't use a threshold keep the default. Ties go to the value closest to 0.5."""
+    default = threshold_config.get("default", 0.5)
+    if not threshold_config.get("optimize", False) or not metric(selection_metric)[1]:
+        return default
+    grid = threshold_grid(threshold_config)
+    scores = np.array([score(selection_metric, y_true, proba, t) for t in grid])
+    best = np.flatnonzero(np.isclose(scores, scores.max()))
+    return float(grid[best[np.argmin(np.abs(grid[best] - 0.5))]])
+
+
+def fit_predict_folds(pipeline, folds):
+    """Fits a fresh copy of `pipeline` on each fold's training rows. Returns, per fold, the
+    probabilities on its training rows and on its validation rows (pandas Series by ID)."""
+    probabilities = []
+    for fold in folds:
+        model = clone(pipeline).fit(fold.X_train, fold.y_train)
+        probabilities.append((pd.Series(model.predict_proba(fold.X_train)[:, 1], index=fold.X_train.index),
+                              pd.Series(model.predict_proba(fold.X_val)[:, 1], index=fold.X_val.index)))
+    return probabilities
+
+
+def fold_table(folds, probabilities, metrics, selection_metric, thresholds):
+    """One row per fold: train and validation score of `selection_metric`, their gap, the
+    threshold used and the validation score of every metric. `thresholds`: one per fold."""
+    rows = []
+    for number, (fold, (train_proba, val_proba), t) in enumerate(zip(folds, probabilities, thresholds), start=1):
+        train = score(selection_metric, fold.y_train, train_proba.to_numpy(), t)
+        validation = {name: score(name, fold.y_val, val_proba.to_numpy(), t) for name in metrics}
+        rows.append({"fold": number, "threshold": t, "train": train,
+                     "validation": validation[selection_metric],
+                     "gap": train - validation[selection_metric], **validation})
+    return pd.DataFrame(rows)
+
+
+def evaluate_folds(pipeline, folds, metrics, selection_metric, threshold_config):
+    """Cross-validates `pipeline` on prepared folds.
+
+    Returns (fold_scores, oof_proba, threshold):
+      - threshold: chosen on the pooled validation predictions of all folds (choose_threshold);
+      - fold_scores: fold_table at that threshold. When the threshold was optimised on these
+        same predictions, the scores are slightly optimistic: the nested CV in tuning.py, where
+        each outer fold uses a threshold chosen without it, is the honest version;
+      - oof_proba: the validation probability of every validation row (Series by ID).
+    """
+    probabilities = fit_predict_folds(pipeline, folds)
+    oof_proba = pd.concat([val_proba for _, val_proba in probabilities])
+    y_oof = pd.concat([fold.y_val for fold in folds]).loc[oof_proba.index]
+    threshold = choose_threshold(y_oof, oof_proba.to_numpy(), selection_metric, threshold_config)
+    fold_scores = fold_table(folds, probabilities, metrics, selection_metric, [threshold] * len(folds))
+    return fold_scores, oof_proba, threshold
+
+
+def validation_labels(folds, index):
+    """The labels of the validation rows, in the order of `index`."""
+    return pd.concat([fold.y_val for fold in folds]).loc[index]
+
 
 def corrected_paired_test(scores_a, scores_b, test_train_ratio: float) -> dict:
     """
@@ -61,10 +126,11 @@ def corrected_paired_test(scores_a, scores_b, test_train_ratio: float) -> dict:
     p_value = float(2 * stats.t.sf(abs(t), df=k - 1))
     return {"mean_diff": float(diff.mean()), "wins": f"{int((diff > 0).sum())}/{k}", "t": t, "p_value": p_value}
 
+
 def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str, title: str) -> str:
     """Per-fold table and the mean and std of every metric, as text."""
     lines = [
-        f"{title} ({len(fold_scores)} stratified folds, selection metric: {selection_metric})",
+        f"{title} ({len(fold_scores)} time-based folds, selection metric: {selection_metric})",
         "",
         fold_scores.to_string(index=False, float_format=lambda v: f"{v:.3f}"),
         "",
@@ -74,50 +140,13 @@ def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str, t
     return "\n".join(lines)
 
 
-def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:
-    """Confusion matrix and classification report of the out-of-fold predictions, as text."""
-    y_pred = (oof_proba >= threshold).astype(int)
+def oof_classification_report(y_true, oof_proba, threshold=0.5) -> str:
+    """Confusion matrix and classification report of the validation predictions, as text.
+    `threshold`: one value, or one per row (e.g. each fold's own threshold)."""
+    thresholds = np.broadcast_to(np.asarray(threshold, dtype=float), np.shape(oof_proba))
+    y_pred = (np.asarray(oof_proba) >= thresholds).astype(int)
     cm = pd.DataFrame(confusion_matrix(y_true, y_pred), index=["true 0", "true 1"],
                       columns=["predicted 0", "predicted 1"])
-    return (f"Out-of-fold predictions, development set (threshold {threshold}):\n\n"
+    used = ", ".join(f"{t:.2f}" for t in pd.unique(thresholds.ravel()))
+    return (f"Validation predictions of all folds (threshold: {used}):\n\n"
             f"{cm.to_string()}\n\n{classification_report(y_true, y_pred, zero_division=0)}")
-
-
-def fairness_report(y_true, oof_proba, extras: pd.DataFrame, sensitive_attr: str = "race",
-                    threshold: float = 0.5) -> str:
-    """
-    False positive rate per group of `sensitive_attr`, for the model's out-of-fold predictions.
-    If the data contains COMPAS's own score (`score_text`), it also evaluates that for comparison.
-    Rows with an unknown group are reported as "unknown". A simple check, not a full audit.
-    """
-    df = extras.copy()
-    df[sensitive_attr] = df[sensitive_attr].astype(object).fillna("unknown")
-    df["y_true"] = pd.Series(y_true).values
-    df["y_pred_model"] = (oof_proba >= threshold).astype(int)
-    
-    # Conditionally handle COMPAS's score_text if it exists
-    has_compas = "score_text" in df.columns
-    if has_compas:
-        df["y_pred_compas"] = (df["score_text"] != "Low").astype(int)
-
-    lines = [
-        f"False positive rate by {sensitive_attr} (development set, out-of-fold)",
-        "(share of the negative class that was incorrectly predicted positive)",
-        "",
-    ]
-    
-    # Build the list of models to loop through dynamically
-    evaluations = [("Our model", "y_pred_model")]
-    if has_compas:
-        evaluations.append(("COMPAS's own score", "y_pred_compas"))
-
-    for label, col in evaluations:
-        lines.append(f"  {label}:")
-        for group, g in df.groupby(sensitive_attr):
-            negatives = g[g["y_true"] == 0]
-            if len(negatives) == 0:
-                continue
-            fpr = (negatives[col] == 1).mean()
-            lines.append(f"    {group:<20s} FPR = {fpr:.2f}  (n={len(negatives)})")
-        lines.append("")
-    return "\n".join(lines)

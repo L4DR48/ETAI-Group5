@@ -1,79 +1,85 @@
 """
-Hyperparameter tuning with Optuna, and nested cross-validation.
+Hyperparameter tuning with Optuna, and nested cross-validation, on prepared time-based folds.
 
-Tuning uses the development set only, and scores every candidate by cross-validation of the
-whole pipeline on the same folds. The best trial's score is the maximum of many noisy scores,
-so it is optimistic; the honest estimate of "tune, then refit" comes from
-`nested_cross_validate`.
+Every candidate is the whole pipeline, scored by `evaluate_folds` on the same folds, with its
+own decision threshold chosen on its validation predictions. The best trial's score is the
+maximum of many noisy scores, so it is optimistic; the honest estimate of "tune, then refit"
+comes from `nested_cross_validate`.
 """
-import numpy as np
 import optuna
 import pandas as pd
 from sklearn.base import clone
-from sklearn.model_selection import cross_val_score
+
+from src.evaluate import evaluate_folds, fold_table
 
 
-def tune_pipeline(pipeline, X, y, cv, scorer, search_space: dict, n_trials: int,
-                  random_state: int, n_jobs: int = 1):
+def suggest(trial, search_space: dict) -> dict:
+    """One value per entry of `search_space` (`type`: int / float / categorical)."""
+    params = {}
+    for name, spec in search_space.items():
+        if spec["type"] == "int":
+            params[name] = trial.suggest_int(name, spec["low"], spec["high"], log=spec.get("log", False))
+        elif spec["type"] == "float":
+            params[name] = trial.suggest_float(name, spec["low"], spec["high"], log=spec.get("log", False))
+        elif spec["type"] == "categorical":
+            params[name] = trial.suggest_categorical(name, spec["choices"])
+        else:
+            raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. "
+                             "Options: int, float, categorical")
+    return params
+
+
+def tune_pipeline(pipeline, folds, selection_metric: str, threshold_config: dict, search_space: dict,
+                  n_trials: int, random_state: int):
     """
-    Runs an Optuna study (seeded TPE sampler) on (X, y). Each trial draws one value per entry
-    of `search_space` (`type`: int / float / categorical; keys are Pipeline parameter names,
-    e.g. `model__max_depth`), sets them on a fresh copy of `pipeline`, and returns its mean
-    CV score over `cv` with `scorer` (the selection metric).
+    Runs an Optuna study (seeded TPE sampler). Each trial sets one value per entry of
+    `search_space` (keys are Pipeline parameter names, e.g. `model__max_depth`) on a fresh copy
+    of `pipeline` and returns its mean validation `selection_metric` over `folds`, at the
+    threshold chosen for that trial.
 
-    Returns (best_pipeline, study): an unfitted copy of `pipeline` with the best trial's
-    hyperparameters, and the study with every trial (mean score and fold std).
+    Returns (best_pipeline, best_threshold, study): an unfitted copy of `pipeline` with the best
+    trial's hyperparameters, that trial's threshold, and the study with every trial.
     """
     def objective(trial):
-        params = {}
-        for name, spec in search_space.items():
-            if spec["type"] == "int":
-                params[name] = trial.suggest_int(name, spec["low"], spec["high"], log=spec.get("log", False))
-            elif spec["type"] == "float":
-                params[name] = trial.suggest_float(name, spec["low"], spec["high"], log=spec.get("log", False))
-            elif spec["type"] == "categorical":
-                params[name] = trial.suggest_categorical(name, spec["choices"])
-            else:
-                raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. "
-                                 "Options: int, float, categorical")
-        candidate = clone(pipeline).set_params(**params)
-        scores = cross_val_score(candidate, X, y, cv=cv, scoring=scorer, n_jobs=n_jobs)
-        trial.set_user_attr("std", float(scores.std(ddof=1)))
-        return scores.mean()
+        candidate = clone(pipeline).set_params(**suggest(trial, search_space))
+        fold_scores, _, threshold = evaluate_folds(candidate, folds, [selection_metric], selection_metric,
+                                                   threshold_config)
+        trial.set_user_attr("std", float(fold_scores["validation"].std(ddof=1)))
+        trial.set_user_attr("threshold", threshold)
+        return fold_scores["validation"].mean()
 
     study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=random_state))
     study.optimize(objective, n_trials=n_trials)
     best_pipeline = clone(pipeline).set_params(**study.best_params)
-    return best_pipeline, study
+    return best_pipeline, study.best_trial.user_attrs["threshold"], study
 
 
-def nested_cross_validate(pipeline, X, y, outer_cv, inner_cv, scorers: dict, selection_metric: str,
-                          search_space: dict, n_trials: int, random_state: int, n_jobs: int = 1):
+def nested_cross_validate(pipeline, outer_folds, inner_folds, metrics: list, selection_metric: str,
+                          threshold_config: dict, search_space: dict, n_trials: int, random_state: int):
     """
-    Honest estimate of the tuning procedure. For every outer fold: tune on the outer-training
-    rows (`tune_pipeline` with `inner_cv`, on `selection_metric`), refit the best pipeline on
-    them, and score it on the outer-validation rows, which took no part in the tuning.
+    Honest estimate of the tuning procedure. For every outer fold: tune on its inner folds
+    (`inner_folds[k]`, built from the outer fold's training rows only), refit the best pipeline
+    on the outer training rows, and score it on the outer validation rows at the threshold
+    chosen in the tuning. The outer validation rows take no part in any choice.
 
-    Returns (fold_scores, oof_proba), as `cross_validate_pipeline` does, with two extra kinds
-    of columns: `inner_best` (the tuning score inside that fold) and the hyperparameters chosen.
+    Returns (fold_scores, oof_proba), with two extra kinds of columns in fold_scores:
+    `inner_best` (the tuning score inside that fold) and the hyperparameters chosen.
     """
-    rows = []
-    oof_proba = np.empty(len(X))
-    for fold, (train_idx, val_idx) in enumerate(outer_cv.split(X, y), start=1):
-        X_train, y_train = X.iloc[train_idx], y.iloc[train_idx]
-        X_val, y_val = X.iloc[val_idx], y.iloc[val_idx]
-
-        best_pipeline, study = tune_pipeline(pipeline, X_train, y_train, inner_cv, scorers[selection_metric],
-                                             search_space, n_trials, random_state, n_jobs)
-        best_pipeline.fit(X_train, y_train)
-
-        train_score = scorers[selection_metric](best_pipeline, X_train, y_train)
-        val_scores = {name: scorer(best_pipeline, X_val, y_val) for name, scorer in scorers.items()}
-        oof_proba[val_idx] = best_pipeline.predict_proba(X_val)[:, 1]
-        rows.append({"fold": fold, "train": train_score, "validation": val_scores[selection_metric],
-                     "gap": train_score - val_scores[selection_metric], **val_scores,
-                     "inner_best": study.best_value, **study.best_params})
-    return pd.DataFrame(rows), oof_proba
+    tables, oof = [], []
+    for number, (outer, inner) in enumerate(zip(outer_folds, inner_folds), start=1):
+        best_pipeline, threshold, study = tune_pipeline(pipeline, inner, selection_metric, threshold_config,
+                                                        search_space, n_trials, random_state)
+        best_pipeline.fit(outer.X_train, outer.y_train)
+        probabilities = (pd.Series(best_pipeline.predict_proba(outer.X_train)[:, 1], index=outer.X_train.index),
+                         pd.Series(best_pipeline.predict_proba(outer.X_val)[:, 1], index=outer.X_val.index))
+        table = fold_table([outer], [probabilities], metrics, selection_metric, [threshold])
+        table["fold"] = number
+        table["inner_best"] = study.best_value
+        for name, value in study.best_params.items():
+            table[name] = value
+        tables.append(table)
+        oof.append(probabilities[1])
+    return pd.concat(tables, ignore_index=True), pd.concat(oof)
 
 
 def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top: int = 5) -> str:
@@ -88,6 +94,7 @@ def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top
     lines = [
         f"Tuning on the whole development set ({len(study.trials)} Optuna trials, metric: {selection_metric})",
         f"Best hyperparameters: {study.best_params}",
+        f"Best threshold:       {study.best_trial.user_attrs['threshold']:.2f}",
         f"Best mean CV score:   {study.best_value:.3f}  (the maximum over all trials -- optimistic)",
         "",
         f"Top {top} trials:",

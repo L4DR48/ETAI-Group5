@@ -1,7 +1,7 @@
 """
 Saving each run's results to disk.
 
-Printing to the terminal is fine while you're watching it happen, but it's gone the moment you scroll past it or close the window. This module writes the full report (accuracy, classification report, fairness table) to a timestamped file in `results/` instead, so youcan open it again later, or compare two runs side by side after changing something in config.yaml.
+Printing to the terminal is fine while you're watching it happen, but it's gone the moment you scroll past it or close the window. This module writes the full report (per-fold scores, tuning, confusion matrix) to a timestamped file in `results/` instead, so you can open it again later, or compare two runs side by side after changing something in config.yaml.
 """
 import os
 import pandas as pd
@@ -24,29 +24,32 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     path = os.path.join(results_dir, f"run_{run}.txt")
 
     cv = config["cv"]
-    tuning = config.get("tuning", {})
-    tuning_line = (f"Optuna, {tuning['n_trials']} trials x {tuning['n_splits']} folds, nested CV  "
+    threshold = config.get("threshold") or {}
+    tuning = config.get("tuning") or {}
+    tuning_line = (f"Optuna, {tuning['n_trials']} trials x {tuning['n_splits']} time-based folds, nested CV  "
                    f"random_state={tuning['random_state']}" if tuning.get("enabled") else "off")
     selection = config.get("feature_selection") or {}
     selection_line = (f"VoteSelector, min_votes={selection.get('min_votes', 2)} (before tuning)"
                       if selection.get("enabled") else "off")
+    threshold_line = (f"chosen on validation predictions, grid {threshold.get('grid')}" if threshold.get("optimize")
+                      else f"fixed at {threshold.get('default', 0.5)}")
     header = (
         f"Run: {run}\n"
+        f"Data: {config['data']['train_path']}  target={config['data']['target']}\n"
         f"Model: {config['model']['type']}  params={config['model'].get('params')}\n"
-        f"Preprocessing: encoder={config['preprocessing']['encoder']}  "
-        f"scaler={config['preprocessing']['scaler']}\n"
-        f"numeric imputer={config['preprocessing'].get('imputation', {}).get('numeric_strategy', 'median')}\n"
-        f"CV: {cv['n_splits']} stratified folds  shuffle={cv.get('shuffle', True)}  "
-        f"random_state={cv.get('random_state')}\n"
+        f"Preprocessing: scaler={config['preprocessing']['scaler']}  "
+        f"numeric imputer={config['preprocessing'].get('imputation', {}).get('numeric_strategy', 'median')}  "
+        f"anomaly={config['preprocessing'].get('anomaly', {}).get('method', 'none')}\n"
+        f"CV: {cv['n_splits']} time-based folds  initial_train_fraction={cv['initial_train_fraction']}  "
+        f"label gap={cv['label_horizon_days']} days  gap rows as history={cv.get('gap_rows_as_history', True)}\n"
         f"Metrics: {cv['metrics']}  selection metric: {cv['selection_metric']}\n"
+        f"Threshold: {threshold_line}\n"
         f"Feature selection: {selection_line}\n"
         f"Tuning: {tuning_line}\n"
-        f"Locked test set: size={config['test_set']['size']}  "
-        f"random_state={config['test_set']['random_state']}  (not evaluated)\n"
         + "=" * 60 + "\n\n"
     )
 
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(header + report_text)
 
     return path

@@ -1,11 +1,19 @@
-"""Feature selection for the pipeline: VoteSelector (class 08, Section 4)."""
+"""The model Pipeline: preprocessor -> optional VoteSelector (class 08, Section 4) -> classifier."""
 import numpy as np
 from sklearn.base import BaseEstimator
+from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import (
-    GradientBoostingClassifier, GradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor,
+    AdaBoostClassifier, BaggingClassifier, GradientBoostingClassifier, GradientBoostingRegressor,
+    HistGradientBoostingClassifier, RandomForestClassifier, RandomForestRegressor,
 )
 from sklearn.feature_selection import SelectorMixin
 from sklearn.linear_model import Lasso, LogisticRegression
+from sklearn.naive_bayes import GaussianNB
+from sklearn.pipeline import Pipeline
+from sklearn.random_projection import GaussianRandomProjection
+from sklearn.tree import DecisionTreeClassifier
+
+from src.preprocessing import build_preprocessor
 
 
 class VoteSelector(SelectorMixin, BaseEstimator):
@@ -41,7 +49,63 @@ class VoteSelector(SelectorMixin, BaseEstimator):
                        + (booster.feature_importances_ > booster.feature_importances_.mean())
                        + (np.abs(np.ravel(lasso.coef_)) > 1e-8))
         self.support_ = self.votes_ >= self.min_votes
+        self.n_features_in_ = X.shape[1]
+        if hasattr(X, "columns"):              # so transform can check it gets the same columns
+            self.feature_names_in_ = np.asarray(X.columns, dtype=object)
         return self
 
     def _get_support_mask(self):
         return self.support_
+
+
+def _adaboost(max_depth=1, **params):
+    """AdaBoost over decision trees of depth `max_depth` (stumps by default)."""
+    return AdaBoostClassifier(estimator=DecisionTreeClassifier(max_depth=max_depth), **params)
+
+
+def _oblique_random_forest(n_estimators=200, n_components=10, random_state=None, n_jobs=None):
+    """Bagged trees, each grown on its own random linear combinations of the features (a random
+    projection to `n_components` directions), so splits are oblique instead of axis-parallel."""
+    tree = Pipeline([("project", GaussianRandomProjection(n_components=n_components, random_state=random_state)),
+                     ("tree", DecisionTreeClassifier(random_state=random_state))])
+    return BaggingClassifier(estimator=tree, n_estimators=n_estimators, random_state=random_state, n_jobs=n_jobs)
+
+
+def _xgboost(**params):
+    from xgboost import XGBClassifier      # imported here, so the other models run without xgboost installed
+    return XGBClassifier(**params)
+
+
+MODELS = {
+    "dummy": DummyClassifier,
+    "logistic_regression": LogisticRegression,
+    "naive_bayes": GaussianNB,
+    "decision_tree": DecisionTreeClassifier,
+    "random_forest": RandomForestClassifier,
+    "oblique_random_forest": _oblique_random_forest,
+    "adaboost": _adaboost,
+    "gradient_boosting": GradientBoostingClassifier,
+    "hist_gradient_boosting": HistGradientBoostingClassifier,
+    "xgboost": _xgboost,
+}
+
+
+def build_model(model_config):
+    """Unfitted classifier from the "model" section of config.yaml (type + params)."""
+    model_type = model_config["type"]
+    if model_type not in MODELS:
+        raise ValueError(f"Unknown model type: {model_type}. Options: {list(MODELS)}")
+    return MODELS[model_type](**(model_config.get("params") or {}))
+
+
+def build_pipeline(preprocessing_config, model_config, selection_config=None, memory=None):
+    """Unfitted Pipeline: "prep" (build_preprocessor) -> "select" (VoteSelector, only when
+    selection_config has enabled: true) -> "model". Steps are named so the tuning search spaces
+    can address them (model__max_depth, select__min_votes)."""
+    steps = [("prep", build_preprocessor(preprocessing_config))]
+    selection_config = selection_config or {}
+    if selection_config.get("enabled", False):
+        steps.append(("select", VoteSelector(min_votes=selection_config.get("min_votes", 2),
+                                             random_state=selection_config.get("random_state"))))
+    steps.append(("model", build_model(model_config)))
+    return Pipeline(steps, memory=memory)

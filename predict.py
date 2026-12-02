@@ -1,41 +1,54 @@
 """
-Predicts new data with the model saved by `main.py`:
+Batch prediction with the model saved by `main.py` (no retraining):
 
-    python predict.py data/compas_new_people.csv predictions.csv
+    python predict.py                              test.csv -> the Kaggle submission in config.yaml
+    python predict.py data/test.csv submission.csv any CSV with the test.csv columns
 
-new CSV -> the same cleaning as training (no rows dropped) -> features -> the saved pipeline
--> one row per input row: id, probability, prediction.
+new purchases -> the same cleaning as training, without dropping rows, checked only against the
+training purchases (never against other new rows) -> features -> the saved pipeline
+-> repeat_purchase_90d = 1 when the probability is at least the saved threshold.
 """
 import argparse
+import os
 
 import joblib
 import pandas as pd
 import yaml
 
-from src.preprocessing import clean_dataset, split_features_target
+from src.cleaning import SPEND, TARGET, predictors
 
 
-def predict(df: pd.DataFrame, pipeline, config: dict) -> pd.DataFrame:
-    """Returns the id, the probability of the positive class and the prediction (at 0.5) for every row."""
-    clean = clean_dataset(df, config["diagnostics"])
-    X, _, _ = split_features_target(clean, config["data"], config["preprocessing"]["mnar_indicator_sources"])
-    probability = pipeline.predict_proba(X)[:, 1]
-    return pd.DataFrame({"id": df[config["diagnostics"]["id_column"]],
-                         "probability": probability,
-                         "prediction": (probability >= 0.5).astype(int)})
+def predict(new, history, customers, bundle) -> pd.DataFrame:
+    """ID, probability and decision (0/1) for every row of `new`, in the same order.
+    `history`: the training purchases; `bundle`: what main.py saved."""
+    X = predictors(new, is_train=False, history=history.drop(columns=[TARGET, SPEND], errors="ignore"),
+                   lookup=customers, features=bundle["features"])
+    probability = bundle["pipeline"].predict_proba(X)[:, 1]
+    result = pd.DataFrame({"ID": X.index, "probability": probability,
+                           TARGET: (probability >= bundle["threshold"]).astype(int)})
+    if not result["ID"].equals(new["ID"].reset_index(drop=True)):
+        raise RuntimeError("Prediction rows don't match the input rows.")
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Predict a CSV with the model saved by main.py.")
-    parser.add_argument("input", help="CSV with the same columns as the training data (no target needed)")
-    parser.add_argument("output", nargs="?", default="predictions.csv", help="where to write the predictions")
+    parser.add_argument("input", nargs="?", help="CSV with the test.csv columns (default: data.test_path)")
+    parser.add_argument("output", nargs="?", help="submission file (default: output.submission_path)")
+    parser.add_argument("--config", default="config.yaml")
     args = parser.parse_args()
 
-    with open("config.yaml") as f:
+    with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
-    pipeline = joblib.load(config["output"]["model_path"])
-    predictions = predict(pd.read_csv(args.input), pipeline, config)
-    predictions.to_csv(args.output, index=False)
-    print(f"{len(predictions)} rows predicted -> {args.output}")
+    input_path = args.input or config["data"]["test_path"]
+    output_path = args.output or config["output"]["submission_path"]
 
-# to run: python predict.py data/compas_new_people.csv predictions.csv
+    bundle = joblib.load(config["output"]["model_path"])
+    predictions = predict(pd.read_csv(input_path), pd.read_csv(config["data"]["train_path"]),
+                          pd.read_csv(config["data"]["customers_path"]), bundle)
+
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+    predictions[["ID", TARGET]].to_csv(output_path, index=False)    # the Kaggle format (sample_submission.csv)
+    print(f"{len(predictions)} rows predicted with the model of run {bundle.get('run')} "
+          f"(threshold {bundle['threshold']:.2f}); {predictions[TARGET].mean():.0%} predicted to buy again "
+          f"-> {output_path}")

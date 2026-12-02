@@ -12,7 +12,6 @@ data:
 cv:
   # test.csv holds later purchases, so validation follows purchase_date too: train on the earlier
   # purchases, validate on the next block. Random folds would train on a customer's future.
-  type: "time"                          # time | kfold
   n_splits: 3
   initial_train_fraction: 0.6           # first fold trains on the earliest 60% of the rows
   # Labels of the last 90 days before a validation block look into that block, so those rows are not
@@ -21,11 +20,16 @@ cv:
   # does the same: test.csv starts 98 days after the last train purchase.
   label_horizon_days: 90
   gap_rows_as_history: true
-  random_state: 42                      # kfold only
   metrics: ["accuracy", "balanced_accuracy", "precision", "recall", "f1", "fbeta_2", "roc_auc", "average_precision"]
   selection_metric: "f1"                # the Kaggle competition scores F1 (positive class: repeat_purchase_90d = 1)
-  n_jobs: 1
   imputation_strategies: [median, mean, knn, iterative, random_forest]   # compared in notebook 04, Section 4
+
+threshold:
+  # The model gives a probability; "repeat" is predicted when it is >= the threshold. F1 depends on it,
+  # so it is chosen on the validation predictions (never on test.csv) and saved with the model.
+  optimize: true                        # false: always use `default`
+  default: 0.5
+  grid: {low: 0.05, high: 0.95, step: 0.01}
 
 preprocessing:
   # Never features: ID, customer_id, purchase_date, repeat_purchase_90d, spend_next_90d
@@ -118,8 +122,8 @@ tuning:
   search_spaces:
     logistic_regression:
       model__C: {type: float, low: 0.001, high: 100.0, log: true}
-      model__penalty: {type: categorical, choices: ["l1", "l2"]}
-      model__solver: {type: categorical, choices: ["saga"]} # "saga" handles both l1 and l2
+      model__l1_ratio: {type: categorical, choices: [0.0, 1.0]}   # 0 = L2, 1 = L1 (scikit-learn 1.9 replaced `penalty`)
+      model__solver: {type: categorical, choices: ["saga"]}       # "saga" handles both L1 and L2
     dummy:
       model__strategy: {type: categorical, choices: ["most_frequent", "prior", "stratified"]}
     decision_tree:
