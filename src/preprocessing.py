@@ -2,14 +2,18 @@
 
 1. fill_no_history: structural gaps (the customer has no history yet) get a fixed value.
 2. Numeric columns: optional capping -> optional log1p -> scaler -> imputer for the random gaps.
-3. Categorical columns: missing becomes its own category -> one-hot encoding.
+3. Categorical columns: missing becomes its own category -> an encoder chosen in config.yaml (one-hot,
+   target, one-hot + target for the many-level columns, ordinal, or count).
 4. Optional anomaly score (class 12): one extra column, how unusual each row is compared with the training rows.
 
 Structure from class 10 (10_missing_values.ipynb): _NUMERIC_IMPUTERS chosen with numeric_strategy,
 and numeric columns scaled first, then imputed. Everything learned (quantiles, scaler, imputer,
 encoder) is fitted on the training rows only, and never sees the target.
 """
+from functools import partial
+
 import numpy as np
+from sklearn.model_selection import KFold
 import yaml
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
@@ -18,7 +22,9 @@ from sklearn.experimental import enable_iterative_imputer   # noqa: F401  (makes
 from sklearn.impute import IterativeImputer, KNNImputer, SimpleImputer
 from sklearn.neighbors import LocalOutlierFactor
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, RobustScaler, StandardScaler
+from sklearn.preprocessing import (
+    FunctionTransformer, OneHotEncoder, OrdinalEncoder, RobustScaler, StandardScaler, TargetEncoder,
+)
 
 # Number of past purchases a customer needs before each column can exist
 NEEDS_PAST_PURCHASES = {
@@ -145,6 +151,37 @@ def to_object(X):
     return X.astype(object).where(X.notna(), np.nan)
 
 
+class LevelCounts(TransformerMixin, BaseEstimator):
+    """Replaces each level by its number of training rows (0 for a level never seen in training).
+    Used only when category_encoders is not installed; it does what its CountEncoder does."""
+
+    def fit(self, X, y=None):
+        self.counts_ = {col: X[col].value_counts() for col in X.columns}
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        return self
+
+    def transform(self, X):
+        return X.apply(lambda column: column.map(self.counts_[column.name]).fillna(0).astype(float))
+
+    def get_feature_names_out(self, input_features=None):
+        return self.feature_names_in_
+
+
+def count_encoder():
+    """category_encoders' CountEncoder if installed (unknown and missing levels -> 0), else LevelCounts."""
+    try:
+        from category_encoders import CountEncoder
+    except ImportError:
+        return LevelCounts()
+    return CountEncoder(handle_unknown=0, handle_missing=0)
+
+
+def categoricals_by_levels(X, columns, min_levels, many):
+    """The listed categorical columns with more than `min_levels` levels in X (many=True) or the others.
+    ColumnTransformer calls it at fit time, so the levels are counted on the training rows only."""
+    return [col for col in columns if (X[col].nunique() > min_levels) == many]
+
+
 def drop_columns(X, columns):
     """Drops the listed columns (near-duplicates of another column, |Spearman| > 0.95 in train)."""
     return X.drop(columns=columns)
@@ -184,17 +221,47 @@ def build_preprocessor(config):
     imputer = _NUMERIC_IMPUTERS[numeric_strategy](imputation, imputation.get("random_state"))
     numeric_steps.append(("impute", imputer.set_params(add_indicator=config.get("add_indicator", False))))
 
-    # Categorical branch: missing is its own category; rare and unseen levels go to "infrequent"
-    categorical_steps = [
-        ("to_object", FunctionTransformer(to_object, feature_names_out="one-to-one")),
-        ("impute", SimpleImputer(strategy="constant", fill_value="missing")),
-        ("encode", OneHotEncoder(handle_unknown="infrequent_if_exist",
-                                 min_frequency=config.get("min_frequency", 20), sparse_output=False)),
-    ]
+    # Categorical branches: missing is its own category in both, then
+    #   one-hot: rare and unseen levels go to "infrequent";
+    #   target:  each level becomes the mean target of its training rows. TargetEncoder cross-fits inside
+    #            fit (each training row is encoded without its own label), and it is fitted on each
+    #            training fold only, like every step of the Pipeline. Unseen levels get the overall mean.
+    #   ordinal: one integer per level (unseen levels -1); for tree models.
+    #   count:   each level replaced by its number of training rows (unseen levels 0).
+    def categorical_branch(encoder):
+        return Pipeline([
+            ("to_object", FunctionTransformer(to_object, feature_names_out="one-to-one")),
+            ("impute", SimpleImputer(strategy="constant", fill_value="missing")),
+            ("encode", encoder),
+        ])
+
+    onehot = OneHotEncoder(handle_unknown="infrequent_if_exist", min_frequency=config.get("min_frequency", 20),
+                           sparse_output=False)
+    target = TargetEncoder(target_type="binary",
+                    cv=KFold(n_splits=5, shuffle=True, random_state=config.get("encoder_random_state")))
+    categorical = config["categorical_features"]
+    encoder = config.get("encoder", "onehot")
+    if encoder == "onehot":
+        categorical_transformers = [("categorical", categorical_branch(onehot), categorical)]
+    elif encoder == "target":
+        categorical_transformers = [("categorical", categorical_branch(target), categorical)]
+    elif encoder == "ordinal":
+        ordinal = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1)
+        categorical_transformers = [("categorical", categorical_branch(ordinal), categorical)]
+    elif encoder == "count":
+        categorical_transformers = [("categorical", categorical_branch(count_encoder()), categorical)]
+    elif encoder == "onehot_target":
+        min_levels = config.get("target_encoder_min_levels", 20)
+        few = partial(categoricals_by_levels, columns=categorical, min_levels=min_levels, many=False)
+        many = partial(categoricals_by_levels, columns=categorical, min_levels=min_levels, many=True)
+        categorical_transformers = [("categorical", categorical_branch(onehot), few),
+                                    ("categorical_target", categorical_branch(target), many)]
+    else:
+        raise ValueError(f"Unknown encoder: {encoder}. Options: onehot, target, onehot_target, ordinal, count")
 
     columns = ColumnTransformer([
         ("numeric", Pipeline(numeric_steps), without_dropped(config["numeric_features"])),
-        ("categorical", Pipeline(categorical_steps), config["categorical_features"]),
+        *categorical_transformers,
     ])
     no_history = FunctionTransformer(fill_no_history, feature_names_out="one-to-one",
                                      kw_args={"no_history_days": config["no_history_days"],

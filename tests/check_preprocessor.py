@@ -20,6 +20,7 @@ train_raw, test_raw = pd.read_csv("data/train.csv"), pd.read_csv("data/test.csv"
 clientes = pd.read_csv("data/clientes.csv")
 train = add_candidate_features(clean_transactions(train_raw, history=train_raw, is_train=True), clientes)
 test = add_candidate_features(clean_transactions(test_raw, history=train_raw, is_train=False), clientes)
+y_train = train["repeat_purchase_90d"]          # the target encoder (encoder: target / onehot_target) learns from it
 train = train.drop(columns=["repeat_purchase_90d", "spend_next_90d"])   # the preprocessor never sees the targets
 
 print("1) no_history_days is larger than any real gap in train")
@@ -45,7 +46,7 @@ print(f"   cells changed: {changed.sum().sum()} | all of them structural gaps: {
       f" | rows with 3+ past purchases unchanged: {not changed[train['prior_purchase_count'] >= 3].any().any()}")
 
 print("3) fit on train, transform test")
-preprocessor = build_preprocessor(config).fit(train)
+preprocessor = build_preprocessor(config).fit(train, y_train)
 test_out = preprocessor.transform(test)
 print(f"   output columns: {test_out.shape[1]} | test rows: {len(test_out)} | NaN left: {test_out.isna().sum().sum()}")
 
@@ -64,17 +65,17 @@ print("6) every numeric_strategy, and capping / log1p on and off (fit on train, 
 for strategy in ["median", "mean", "knn", "iterative", "random_forest"]:
     options = copy.deepcopy(config)
     options["imputation"].update(numeric_strategy=strategy, max_iter=3, n_estimators=10)   # small, so the check is quick
-    out = build_preprocessor(options).fit(train).transform(test)
+    out = build_preprocessor(options).fit(train, y_train).transform(test)
     print(f"   {strategy:14s} columns: {out.shape[1]} | NaN left: {out.isna().sum().sum()}")
 for cap in [None, [0.01, 0.99]]:
     for log1p in [None, config["log1p_columns"]]:
         options = dict(config, cap_quantiles=cap, log1p_columns=log1p)
-        out = build_preprocessor(options).fit(train).transform(test)
+        out = build_preprocessor(options).fit(train, y_train).transform(test)
         print(f"   capping {'on ' if cap else 'off'} | log1p {'on ' if log1p else 'off'} -> columns: {out.shape[1]}"
               f" | NaN left: {out.isna().sum().sum()}")
 
 print("7) capping touches only cap_columns (fit on train)")
-fitted = build_preprocessor(config).fit(train)
+fitted = build_preprocessor(config).fit(train, y_train)
 numeric_in = fitted["columns"].transformers_[0][2]                  # the columns the numeric branch receives
 before = fitted[:-1].transform(train)[numeric_in]                  # after drop_correlated and fill_no_history
 after = fitted["columns"].named_transformers_["numeric"]["cap"].transform(before)
@@ -87,12 +88,24 @@ print("8) anomaly score as the last step (class 12): fit on train, transform tes
 for method in ["isolation_forest", "lof"]:
     options = dict(config, anomaly={**config["anomaly"], "method": method})
     start = time.perf_counter()
-    fitted = build_preprocessor(options).fit(train)
+    fitted = build_preprocessor(options).fit(train, y_train)
     seconds = time.perf_counter() - start
     out = fitted.transform(test)
     extra = [col for col in out.columns if col not in test_out.columns]
     print(f"   {method:16s} fit: {seconds:.1f} s | rows: {len(out)} (test: {len(test)}) | extra columns: {extra} | "
           f"NaN: {out.isna().sum().sum()}")
 # LOF needs n_neighbors larger than the largest group of identical rows (class 12, Section 4)
-_, group_sizes = np.unique(build_preprocessor(config).fit_transform(train).round(6).to_numpy(), axis=0, return_counts=True)
+_, group_sizes = np.unique(build_preprocessor(config).fit_transform(train, y_train).round(6).to_numpy(), axis=0, return_counts=True)
 print(f"   largest group of identical training rows: {group_sizes.max()} (n_neighbors: {config['anomaly']['n_neighbors']})")
+
+print("9) every categorical encoder: fit on train (with the labels), transform test")
+for encoder in ["onehot", "target", "onehot_target", "ordinal", "count"]:
+    fitted = build_preprocessor(dict(config, encoder=encoder)).fit(train, y_train)
+    out = fitted.transform(test)
+    names = fitted.get_feature_names_out()                           # used by the selection step and main.py
+    # Target encoding keeps one column per categorical (named as the column itself)
+    target_branch = "categorical__" if encoder == "target" else "categorical_target__"
+    target_encoded = ([n.split("__", 1)[1] for n in names if n.startswith(target_branch)]
+                      if encoder in ("target", "onehot_target") else [])
+    print(f"   {encoder:14s} columns: {out.shape[1]} | rows: {len(out)} (test: {len(test)}) | NaN: {out.isna().sum().sum()}"
+          f" | feature names: {len(names)} | target-encoded: {target_encoded}")

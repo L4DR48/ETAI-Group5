@@ -27,7 +27,7 @@ X_train, y_train = train.drop(columns=[TARGET, SPEND]), train[TARGET]
 
 def select(X, y, preprocessing_config, task):
     """Fits the preprocessor and a VoteSelector on (X, y); returns both and the selector's votes."""
-    prep = build_preprocessor(preprocessing_config).fit(X)
+    prep = build_preprocessor(preprocessing_config).fit(X, y)          # y: the target encoder learns from it
     selector = VoteSelector(min_votes=selection["min_votes"], random_state=selection["random_state"],
                             task=task, lasso_alpha=selection["lasso_alpha"]).fit(prep.transform(X), y)
     votes = pd.Series(selector.votes_, index=prep.get_feature_names_out(), name="votes")
@@ -111,7 +111,7 @@ print(f"   train: {train_selected.shape} | test: {test_selected.shape} | one pur
 print("e) multi_vote (MultiSelectorVote): fit on train sorted by date (the rfe voter's TimeSeriesSplit needs it)")
 order = np.argsort(X_train["purchase_date"].to_numpy(), kind="stable")
 X_sorted, y_sorted = X_train.iloc[order], y_train.iloc[order]
-prep_sorted = build_preprocessor(config).fit(X_sorted)
+prep_sorted = build_preprocessor(config).fit(X_sorted, y_sorted)
 multi = MultiSelectorVote(random_state=selection["random_state"]).fit(prep_sorted.transform(X_sorted), y_sorted)
 ballots = multi.ballots_.assign(votes=multi.votes_)
 ballots.index = [name.split("__", 1)[1] for name in ballots.index]
