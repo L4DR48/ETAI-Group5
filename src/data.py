@@ -683,3 +683,16 @@ def add_candidate_features(data, clientes):
     out["island_missing"] = island.isna().astype("int8").to_numpy()   # same row order as data
 
     return out
+
+def load_customers(path, fields):
+    """Cleaned customer table (from data_cleaning_clients) with the requested fields."""
+    customers = pd.read_csv(path, dtype={"customer_id": "Int64", "customer_since_year": "Int64"})
+    return customers[["customer_id"] + list(fields)]
+
+
+def attach_customers(purchases, customers):
+    """Adds the customer fields to every purchase. Every purchase must have a customer,
+    and each customer must appear once, so no purchase is lost or duplicated."""
+    if not purchases["customer_id"].isin(customers["customer_id"]).all():
+        raise ValueError("Some purchases have no matching customer.")
+    return purchases.merge(customers, on="customer_id", how="left", validate="many_to_one")

@@ -41,8 +41,8 @@ preprocessing:
     "prior_max_purchase_value", "prior_mean_gap_days", "prior_std_gap_days",
     "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d",
     "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d",
-    "random_noise",                                   # kept for now: a validation comparison (with vs without, same
-                                                      # time-based folds, a tree model) decides, as notebook 01 planned
+    "random_noise",                                   # kept for now: notebook 03 (Section 7) explores it; a validation
+                                                      # comparison with vs without it (notebook 04, same time-based folds) decides
     "gap_ratio", "tax_rate", "island_missing",        # built by add_candidate_features
   ]
   categorical_features: ["payment_type", "salesperson", "commercial_zone",

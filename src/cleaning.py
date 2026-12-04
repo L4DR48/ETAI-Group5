@@ -391,7 +391,7 @@ def clean_transactions(data, history, is_train):
         # 01, Section 5: recover missing spend targets from later purchases (target only)
         out, _ = recover_spending_targets(out)
 
-    # 01, Section 7: keep only the number of each anonymised category label, as text
+    # 01, Section 6: keep only the number of each anonymised category label, as text
     # (astype("string") first, so a column that is all NaN, e.g. one new purchase, doesn't crash)
     for col in CATEGORICALS:
         out[col] = out[col].astype("string").str.strip().str.extract(r"(\d+)$", expand=False)
