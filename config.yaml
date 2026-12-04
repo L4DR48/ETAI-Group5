@@ -101,8 +101,8 @@ feature_selection:                                    # class 08, Section 6
     select__min_votes: {type: int, low: 1, high: 3}   # with multi_vote, min_votes is tuned from 2 to len(voters))
 
 model:
-  type: "xgboost"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest"
-  params: {n_estimators: 300, learning_rate: 0.05, max_depth: 4, random_state: 42, n_jobs: -1}
+  type: "adaboost"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest"
+  params: {max_depth: 1, n_estimators: 200, learning_rate: 1.0, random_state: 42}
   # logistic_regression:    {max_iter: 2000, class_weight: balanced}
   # naive_bayes:            {}
   # decision_tree:          {random_state: 42, class_weight: balanced}
