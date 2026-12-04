@@ -26,7 +26,7 @@ import yaml
 from src.cleaning import TARGET, predictors
 from src.data import load_data
 from src.evaluate import cv_report, evaluate_folds, oof_classification_report, validation_labels
-from src.model import build_pipeline
+from src.model import build_pipeline, selection_search_space
 from src.results import save_run, save_scores
 from src.validation import build_folds, describe_folds, inner_folds, prepare_raw
 
@@ -105,7 +105,7 @@ def main():
                              f"'{model_type}'. Add one, or set tuning.enabled: false.")
         search_space = dict(search_spaces[model_type])
         if selection_enabled:
-            search_space.update(selection_config.get("search_space") or {})
+            search_space.update(selection_search_space(selection_config))   # min_votes range depends on the method
         n_trials, tuning_seed = tuning_config["n_trials"], tuning_config["random_state"]
 
         import optuna        # only needed when tuning

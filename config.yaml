@@ -41,8 +41,6 @@ preprocessing:
     "prior_max_purchase_value", "prior_mean_gap_days", "prior_std_gap_days",
     "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d",
     "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d",
-    "random_noise",                                   # kept for now: notebook 03 (Section 7) explores it; a validation
-                                                      # comparison with vs without it (notebook 04, same time-based folds) decides
     "gap_ratio", "tax_rate", "island_missing",        # built by add_candidate_features
   ]
   categorical_features: ["payment_type", "salesperson", "commercial_zone",
@@ -91,11 +89,16 @@ preprocessing:
 
 feature_selection:                                    # class 08, Section 6
   enabled: true
-  min_votes: 2                                        # 1 (keep almost all) .. 3 (keep only unanimous); to be chosen by validation
+  method: "vote"                                      # vote (VoteSelector: forest, boosting, L1) | multi_vote (MultiSelectorVote)
+  voters: ["f_test", "mutual_info", "random_forest", "rfe"]   # multi_vote only: at least 3 of these
+  # vote: an int, 1 (keep almost all) .. 3 (keep only unanimous). multi_vote: "majority" (len(voters) // 2 + 1)
+  # or an int between 1 and len(voters). With multi_vote and the 4 voters below, 2 means "2 of 4" and
+  # "majority" means 3 of 4. To be chosen by validation.
+  min_votes: 2
   random_state: 42
   lasso_alpha: 0.01                                   # L1 voter for the regression task (Lasso)
-  search_space:                                       # tuned together with the model when tuning is on
-    select__min_votes: {type: int, low: 1, high: 3}
+  search_space:                                       # tuned together with the model when tuning is on (method vote;
+    select__min_votes: {type: int, low: 1, high: 3}   # with multi_vote, min_votes is tuned from 2 to len(voters))
 
 model:
   type: "xgboost"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest"

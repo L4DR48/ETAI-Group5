@@ -10,7 +10,7 @@ from sklearn.linear_model import LogisticRegression
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # so "src" can be imported
 from src.cleaning import clean_transactions
 from src.data import add_candidate_features
-from src.model import VoteSelector
+from src.model import MultiSelectorVote, VoteSelector
 from src.preprocessing import build_preprocessor, load_config
 
 TARGET, SPEND = "repeat_purchase_90d", "spend_next_90d"
@@ -54,8 +54,7 @@ for (a, b), rho in pairs[pairs.abs() > 0.95].sort_values(ascending=False).items(
 print("a) classification (repeat_purchase_90d)")
 prep, selector, votes = select(X_train, y_train, config, "classification")
 kept_classification = show_votes(votes)
-print(f"   random_noise kept: {'numeric__random_noise' in kept_classification} | commercial_zone columns kept: "
-      f"{sorted(n for n in kept_classification if 'commercial_zone' in n) or 'none'}")
+print(f"   commercial_zone columns kept: {sorted(n for n in kept_classification if 'commercial_zone' in n) or 'none'}")
 
 # The L1 voter must really use an L1 penalty. In older scikit-learn, l1_ratio=1.0 is ignored without
 # penalty="elasticnet", so the model falls back to L2 and no coefficient is ever exactly 0.
@@ -108,3 +107,24 @@ kept_names = prep.get_feature_names_out()[selector.get_support()]
 same_input_columns = list(prep.transform(test).columns) == list(prep.transform(X_train).columns)
 print(f"   train: {train_selected.shape} | test: {test_selected.shape} | one purchase: {one_selected.shape} | "
       f"same columns before selection: {same_input_columns} | kept: {len(kept_names)}")
+
+print("e) multi_vote (MultiSelectorVote): fit on train sorted by date (the rfe voter's TimeSeriesSplit needs it)")
+order = np.argsort(X_train["purchase_date"].to_numpy(), kind="stable")
+X_sorted, y_sorted = X_train.iloc[order], y_train.iloc[order]
+prep_sorted = build_preprocessor(config).fit(X_sorted)
+multi = MultiSelectorVote(random_state=selection["random_state"]).fit(prep_sorted.transform(X_sorted), y_sorted)
+ballots = multi.ballots_.assign(votes=multi.votes_)
+ballots.index = [name.split("__", 1)[1] for name in ballots.index]
+with_votes = ballots[ballots["votes"] > 0].sort_values("votes", ascending=False)
+for line in with_votes.replace({True: "x", False: ""}).to_string().split("\n"):   # x = that voter chose it
+    print("   " + line)
+print(f"   columns with 0 votes: {(ballots['votes'] == 0).sum()} of {len(ballots)}")
+kept = ballots.index[multi.get_support()]
+print(f"   kept with min_votes='majority' ({multi.required_votes()} of {len(multi.voters)}): {len(kept)} -> {list(kept)}")
+try:
+    MultiSelectorVote(voters=("f_test", "rfe")).fit(prep_sorted.transform(X_sorted), y_sorted)
+    print("   2 voters: NO ERROR (wrong)")
+except ValueError as error:
+    print(f"   2 voters -> ValueError: {error}")
+four, three = MultiSelectorVote(), MultiSelectorVote(voters=("f_test", "mutual_info", "rfe"))
+print(f"   'majority' with 4 voters: {four.required_votes()} | with 3 voters: {three.required_votes()}")

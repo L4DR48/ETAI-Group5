@@ -117,7 +117,9 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
             self.detector_ = LocalOutlierFactor(n_neighbors=self.n_neighbors, novelty=True)
         else:
             raise ValueError(f"Unknown anomaly method: {self.method}. Options: isolation_forest, lof")
-        self.detector_.fit(X)
+        # Fit and score on plain arrays (np.asarray), so the detector never sees column names and LOF
+        # doesn't warn "X does not have valid feature names"; the names are kept here for the output
+        self.detector_.fit(np.asarray(X))
         self.feature_names_in_ = np.asarray(X.columns, dtype=object)
         self.n_features_in_ = X.shape[1]
         return self
@@ -130,7 +132,7 @@ class AnomalyScore(TransformerMixin, BaseEstimator):
         return self.transform(X)
 
     def transform(self, X):
-        return X.assign(anomaly_score=-self.detector_.score_samples(X))
+        return X.assign(anomaly_score=-self.detector_.score_samples(np.asarray(X)))
 
     def get_feature_names_out(self, input_features=None):
         if input_features is None:
