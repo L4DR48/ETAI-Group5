@@ -225,6 +225,8 @@ data/processed/
 
 
 .DS_Store
-results/
+# run reports stay local, but the scoreboard is shared
+results/*
+!results/runs.csv
 models/
 predictions.csv
