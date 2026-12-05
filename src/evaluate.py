@@ -62,6 +62,30 @@ def choose_threshold(y_true, proba, selection_metric, threshold_config):
     return float(grid[best[np.argmin(np.abs(grid[best] - 0.5))]])
 
 
+THRESHOLD_RULES = ("all", "last")
+
+
+def threshold_rule(threshold_config):
+    """How the threshold is chosen, for reports: "all" / "last" (threshold.choose_on), or "fixed"."""
+    if not threshold_config.get("optimize", False):
+        return "fixed"
+    rule = threshold_config.get("choose_on", "all")
+    if rule not in THRESHOLD_RULES:
+        raise ValueError(f"Unknown threshold.choose_on: {rule}. Options: {list(THRESHOLD_RULES)}")
+    return rule
+
+
+def threshold_predictions(folds, probabilities, threshold_config):
+    """The validation labels and probabilities the threshold is chosen on: every fold pooled
+    (threshold.choose_on: "all") or only the most recent fold ("last": the folds are in time
+    order, so the last one is the closest to test.csv)."""
+    rule = threshold_rule(threshold_config)
+    chosen = [len(folds) - 1] if rule == "last" else range(len(folds))
+    proba = pd.concat([probabilities[i][1] for i in chosen])
+    labels = pd.concat([folds[i].y_val for i in chosen]).loc[proba.index]
+    return labels, proba
+
+
 def fit_predict_folds(pipeline, folds):
     """Fits a fresh copy of `pipeline` on each fold's training rows. Returns, per fold, the
     probabilities on its training rows and on its validation rows (pandas Series by ID)."""
@@ -90,7 +114,8 @@ def evaluate_folds(pipeline, folds, metrics, selection_metric, threshold_config)
     """Cross-validates `pipeline` on prepared folds.
 
     Returns (fold_scores, oof_proba, threshold):
-      - threshold: chosen on the pooled validation predictions of all folds (choose_threshold);
+      - threshold: chosen (choose_threshold) on the validation predictions of all folds pooled, or
+        of the most recent fold only, as threshold.choose_on says (threshold_predictions);
       - fold_scores: fold_table at that threshold. When the threshold was optimised on these
         same predictions, the scores are slightly optimistic: the nested CV in tuning.py, where
         each outer fold uses a threshold chosen without it, is the honest version;
@@ -98,8 +123,8 @@ def evaluate_folds(pipeline, folds, metrics, selection_metric, threshold_config)
     """
     probabilities = fit_predict_folds(pipeline, folds)
     oof_proba = pd.concat([val_proba for _, val_proba in probabilities])
-    y_oof = pd.concat([fold.y_val for fold in folds]).loc[oof_proba.index]
-    threshold = choose_threshold(y_oof, oof_proba.to_numpy(), selection_metric, threshold_config)
+    y_chosen, proba_chosen = threshold_predictions(folds, probabilities, threshold_config)
+    threshold = choose_threshold(y_chosen, proba_chosen.to_numpy(), selection_metric, threshold_config)
     fold_scores = fold_table(folds, probabilities, metrics, selection_metric, [threshold] * len(folds))
     return fold_scores, oof_proba, threshold
 

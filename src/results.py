@@ -6,6 +6,8 @@ Printing to the terminal is fine while you're watching it happen, but it's gone 
 import os
 import pandas as pd
 
+from src.model import model_label, model_params_text
+
 def save_scores(path: str, row: dict) -> pd.DataFrame:
     """Appends one run to the CSV at `path` (created if needed) and returns all runs."""
     runs = pd.read_csv(path, dtype={"run": str}) if os.path.exists(path) else pd.DataFrame()
@@ -31,12 +33,14 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     selection = config.get("feature_selection") or {}
     selection_line = (f"VoteSelector, min_votes={selection.get('min_votes', 2)} (before tuning)"
                       if selection.get("enabled") else "off")
-    threshold_line = (f"chosen on validation predictions, grid {threshold.get('grid')}" if threshold.get("optimize")
-                      else f"fixed at {threshold.get('default', 0.5)}")
+    rule = threshold.get("choose_on", "all")
+    rule_text = "all validation folds pooled" if rule == "all" else "the most recent validation fold only"
+    threshold_line = (f"chosen on validation predictions ({rule_text}; choose_on={rule}), grid {threshold.get('grid')}"
+                      if threshold.get("optimize") else f"fixed at {threshold.get('default', 0.5)}")
     header = (
         f"Run: {run}\n"
         f"Data: {config['data']['train_path']}  target={config['data']['target']}\n"
-        f"Model: {config['model']['type']}  params={config['model'].get('params')}\n"
+        f"Model: {model_label(config['model'])}  params={model_params_text(config['model'])}\n"
         f"Preprocessing: scaler={config['preprocessing']['scaler']}  "
         f"numeric imputer={config['preprocessing'].get('imputation', {}).get('numeric_strategy', 'median')}  "
         f"anomaly={config['preprocessing'].get('anomaly', {}).get('method', 'none')}\n"

@@ -74,20 +74,23 @@ def _splits(raw, cv_config):
                       cv_config["label_horizon_days"], cv_config.get("gap_rows_as_history", True))
 
 
-def inner_folds(raw, cv_config, n_inner_splits, customers, features):
+def inner_folds(raw, cv_config, n_inner_splits, customers, features, past_repeat_smoothing=5):
     """For nested CV: for every outer fold, the time folds of that fold's training rows only
     (same settings, `n_inner_splits` folds), so tuning never sees the outer validation rows."""
     inner_config = {**cv_config, "n_splits": n_inner_splits}
-    return [build_folds(raw.iloc[train_idx].reset_index(drop=True), inner_config, customers, features)
+    return [build_folds(raw.iloc[train_idx].reset_index(drop=True), inner_config, customers, features,
+                        past_repeat_smoothing)
             for train_idx, _, _ in _splits(raw, cv_config)]
 
 
-def build_folds(raw, cv_config, customers, features):
+def build_folds(raw, cv_config, customers, features, past_repeat_smoothing=5):
     """Cleaned Fold objects for the time folds of `raw` (the output of prepare_raw).
 
     Training rows are cleaned with themselves as history (each row is checked only against
     earlier purchases) and may be dropped as in training; validation rows are cleaned like
-    test rows, without their targets, against the fold's history."""
+    test rows, without their targets, against the fold's history.
+    past_repeat_rate learns only from the fold's TRAINING rows and their labels (the gap rows'
+    targets are dropped), both for the training rows and for the validation rows."""
     targets = [TARGET, SPEND]
     splits = _splits(raw, cv_config)
     folds = []
@@ -96,9 +99,12 @@ def build_folds(raw, cv_config, customers, features):
         val_raw = raw.iloc[val_idx]
         history = raw.iloc[history_idx].drop(columns=targets, errors="ignore")
 
-        X_train = predictors(train_raw, is_train=True, history=train_raw, lookup=customers, features=features)
+        horizon = cv_config["label_horizon_days"]
+        X_train = predictors(train_raw, is_train=True, history=train_raw, lookup=customers, features=features,
+                             labelled=train_raw, label_horizon_days=horizon, past_repeat_smoothing=past_repeat_smoothing)
         X_val = predictors(val_raw.drop(columns=targets, errors="ignore"), is_train=False,
-                           history=history, lookup=customers, features=features)
+                           history=history, lookup=customers, features=features,
+                           labelled=train_raw, label_horizon_days=horizon, past_repeat_smoothing=past_repeat_smoothing)
         y_train = train_raw.set_index("ID")[TARGET].loc[X_train.index].astype(int)
         y_val = val_raw.set_index("ID")[TARGET].loc[X_val.index].astype(int)
         folds.append(Fold(X_train, y_train, X_val, y_val))

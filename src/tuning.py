@@ -2,7 +2,8 @@
 Hyperparameter tuning with Optuna, and nested cross-validation, on prepared time-based folds.
 
 Every candidate is the whole pipeline, scored by `evaluate_folds` on the same folds, with its
-own decision threshold chosen on its validation predictions. The best trial's score is the
+own decision threshold chosen on its validation predictions (all folds pooled, or the most
+recent fold only: threshold.choose_on). The best trial's score is the
 maximum of many noisy scores, so it is optimistic; the honest estimate of "tune, then refit"
 comes from `nested_cross_validate`.
 """
@@ -14,12 +15,13 @@ from src.evaluate import evaluate_folds, fold_table
 
 
 def suggest(trial, search_space: dict) -> dict:
-    """One value per entry of `search_space` (`type`: int / float / categorical)."""
+    """One value per entry of `search_space` (`type`: int / float / categorical, or first_weight:
+    a float, the first member's weight in a voting model; pipeline_params turns it into the list)."""
     params = {}
     for name, spec in search_space.items():
         if spec["type"] == "int":
             params[name] = trial.suggest_int(name, spec["low"], spec["high"], log=spec.get("log", False))
-        elif spec["type"] == "float":
+        elif spec["type"] in ("float", "first_weight"):
             params[name] = trial.suggest_float(name, spec["low"], spec["high"], log=spec.get("log", False))
         elif spec["type"] == "categorical":
             params[name] = trial.suggest_categorical(name, spec["choices"])
@@ -27,6 +29,13 @@ def suggest(trial, search_space: dict) -> dict:
             raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. "
                              "Options: int, float, categorical")
     return params
+
+
+def pipeline_params(params: dict, search_space: dict) -> dict:
+    """Optuna's values as Pipeline parameters: a first_weight w becomes the weights [w, 1 - w]
+    (VotingClassifier wants one weight per member; Optuna searches one number)."""
+    return {name: [value, 1 - value] if search_space.get(name, {}).get("type") == "first_weight" else value
+            for name, value in params.items()}
 
 
 def tune_pipeline(pipeline, folds, selection_metric: str, threshold_config: dict, search_space: dict,
@@ -41,7 +50,7 @@ def tune_pipeline(pipeline, folds, selection_metric: str, threshold_config: dict
     trial's hyperparameters, that trial's threshold, and the study with every trial.
     """
     def objective(trial):
-        candidate = clone(pipeline).set_params(**suggest(trial, search_space))
+        candidate = clone(pipeline).set_params(**pipeline_params(suggest(trial, search_space), search_space))
         fold_scores, _, threshold = evaluate_folds(candidate, folds, [selection_metric], selection_metric,
                                                    threshold_config)
         trial.set_user_attr("std", float(fold_scores["validation"].std(ddof=1)))
@@ -50,7 +59,7 @@ def tune_pipeline(pipeline, folds, selection_metric: str, threshold_config: dict
 
     study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=random_state))
     study.optimize(objective, n_trials=n_trials)
-    best_pipeline = clone(pipeline).set_params(**study.best_params)
+    best_pipeline = clone(pipeline).set_params(**pipeline_params(study.best_params, search_space))
     return best_pipeline, study.best_trial.user_attrs["threshold"], study
 
 
@@ -60,7 +69,8 @@ def nested_cross_validate(pipeline, outer_folds, inner_folds, metrics: list, sel
     Honest estimate of the tuning procedure. For every outer fold: tune on its inner folds
     (`inner_folds[k]`, built from the outer fold's training rows only), refit the best pipeline
     on the outer training rows, and score it on the outer validation rows at the threshold
-    chosen in the tuning. The outer validation rows take no part in any choice.
+    chosen in the tuning (on the inner folds, with the threshold.choose_on rule: "last" = the
+    most recent inner fold). The outer validation rows take no part in any choice.
 
     Returns (fold_scores, oof_proba), with two extra kinds of columns in fold_scores:
     `inner_best` (the tuning score inside that fold) and the hyperparameters chosen.

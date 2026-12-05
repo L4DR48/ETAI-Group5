@@ -28,49 +28,49 @@ threshold:
   # The model gives a probability; "repeat" is predicted when it is >= the threshold. F1 depends on it,
   # so it is chosen on the validation predictions (never on test.csv) and saved with the model.
   optimize: true                        # false: always use `default`
+  # Which validation predictions the threshold is chosen on: all (all folds pooled) | last (only the most
+  # recent fold, the one closest in time to test.csv). In nested CV, "last" is the most recent inner fold.
+  # "last" was worse in every fold (F1 0.754 vs 0.768): one fold is too small to set the threshold reliably.
+  choose_on: "all"
   default: 0.5
   grid: {low: 0.05, high: 0.95, step: 0.01}
 
 preprocessing:
-  # Never features: ID, customer_id, purchase_date, repeat_purchase_90d, spend_next_90d
+  # Originally: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes", "Total Desc_ Global", "Total Desc_ Linha", "Custo", "N_ Detalhes", "invoice_count_current_purchase", "days_since_previous_purchase", "customer_tenure_days", "prior_purchase_count", "prior_total_spend", "prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value", "prior_mean_gap_days", "prior_std_gap_days", "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d", "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d", "random_noise"]
   numeric_features: [
-    "Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes",
-    "Total Desc_ Global", "Total Desc_ Linha", "Custo", "N_ Detalhes", "invoice_count_current_purchase",
+    "Total a Pagar", "Total Desc_ Linha",
     "days_since_previous_purchase", "customer_tenure_days", "prior_purchase_count", "prior_total_spend",
     "prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value",
     "prior_max_purchase_value", "prior_mean_gap_days", "prior_std_gap_days",
     "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d",
     "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d",
-    "gap_ratio", "tax_rate", "island_missing",        # built by add_candidate_features
   ]
+  # Built by add_candidate_features (notebook 03). Originally: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "past_labels_known", "spend_trend", "count_trend", "purchase_month"]
+  engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate"]
+  past_repeat_smoothing: 5                            # past_repeat_rate = (repeats + prior * m) / (n + m)
   categorical_features: ["payment_type", "salesperson", "commercial_zone",
                          "transport_method", "warehouse", "document_series"]
 
-  # Near-duplicates (|Spearman| > 0.95 in train, notebook 03 Section 5): one column of each pair is
-  # dropped before anything else. Invoice totals: keep Total a Pagar, because the spend target is the sum
-  # of Total a Pagar of later purchases (notebook 01, Section 5). 30 days: keep purchase_count_30d.
-  drop_correlated: ["Total Liquido", "Total Bruto", "spend_30d"]
+  # Near-duplicates (|Spearman| > 0.95 in train). Originally: ["Total Liquido", "Total Bruto", "spend_30d"]
+  drop_correlated: ["spend_30d"]
 
-  # Long right tail (notebook 04, Section 1): log1p before scaling. [] or null = off
+  # log1p before scaling. Originally: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes", "Total Desc_ Global", "Total Desc_ Linha", "Custo", "N_ Detalhes", "days_since_previous_purchase", "prior_purchase_count", "prior_total_spend", "prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value", "prior_mean_gap_days", "prior_std_gap_days", "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d", "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d", "gap_ratio"]
   log1p_columns: [
-    "Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes",
-    "Total Desc_ Global", "Total Desc_ Linha", "Custo", "N_ Detalhes",
+    "Total a Pagar", "Total Desc_ Linha",
     "days_since_previous_purchase", "prior_purchase_count", "prior_total_spend",
     "prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value",
     "prior_max_purchase_value", "prior_mean_gap_days", "prior_std_gap_days",
     "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d",
     "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d",
-    "gap_ratio"                                      # max ~480
+    "gap_ratio",
   ]
-  cap_quantiles: [null, 0.99]                         # upper cap only: notebook 04 found no low outliers. null = no capping
-  # Candidate capping policy: monetary features only. Compare with cap_quantiles: null in validation.
-  # Tenure, counts, binary flags, tax_rate and structural gap sentinels are not percentile-capped.
-  cap_columns: ["Total a Pagar", "Total Imp_", "Total Portes", "Total Desc_ Global",
-                "Total Desc_ Linha", "Custo", "prior_total_spend", "prior_mean_purchase_value",
+  cap_quantiles: [null, 0.99]                         # upper cap only. null = no capping
+  # Originally: ["Total a Pagar", "Total Imp_", "Total Portes", "Total Desc_ Global", "Total Desc_ Linha", "Custo", "prior_total_spend", "prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value", "spend_90d", "spend_180d", "spend_365d"]
+  cap_columns: ["Total a Pagar", "Total Desc_ Linha", "prior_total_spend", "prior_mean_purchase_value",
                 "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value",
                 "spend_90d", "spend_180d", "spend_365d"]
-  scaler: "robust"                                    # none | standard | robust
-  min_frequency: 20                                   # levels with fewer training rows -> "infrequent" (to be chosen by validation)
+  scaler: "robust"                                    # none | standard | robust (no effect on tree models)
+  min_frequency: 20                                   # levels with fewer training rows -> "infrequent"
   # Categorical encoder: onehot (one column per level) | target (each level -> mean target of its training
   # rows, cross-fitted) | onehot_target (target encoding for the columns with more than target_encoder_min_levels
   # levels, i.e. transport_method; one-hot for the rest) | ordinal (one integer per level, for trees) |
@@ -95,12 +95,12 @@ preprocessing:
     random_state: 42
 
 feature_selection:                                    # class 08, Section 6
-  enabled: false
+  enabled: false                                      # never improved F1 (notebook 04, Section 5, and every main.py run)
   method: "vote"                                      # vote (VoteSelector: forest, boosting, L1) | multi_vote (MultiSelectorVote)
   voters: ["f_test", "mutual_info", "random_forest", "rfe"]   # multi_vote only: at least 3 of these
   # vote: an int, 1 (keep almost all) .. 3 (keep only unanimous). multi_vote: "majority" (len(voters) // 2 + 1)
-  # or an int between 1 and len(voters). With multi_vote and the 4 voters below, 2 means "2 of 4" and
-  # "majority" means 3 of 4. To be chosen by validation.
+  # or an int between 1 and len(voters). With multi_vote and the 4 voters above, 2 means "2 of 4" and
+  # "majority" means 3 of 4.
   min_votes: 2
   random_state: 42
   lasso_alpha: 0.01                                   # L1 voter for the regression task (Lasso)
@@ -108,7 +108,7 @@ feature_selection:                                    # class 08, Section 6
     select__min_votes: {type: int, low: 1, high: 3}   # with multi_vote, min_votes is tuned from 2 to len(voters))
 
 model:
-  type: "random_forest"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest"
+  type: "random_forest"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest" | "xgboost" | "voting" (see below)
   params: {n_estimators: 200, random_state: 42, n_jobs: -1, class_weight: balanced}
   # logistic_regression:    {max_iter: 2000, class_weight: balanced}
   # naive_bayes:            {}
@@ -120,11 +120,22 @@ model:
   # gradient_boosting:      {random_state: 42}
   # dummy:                  {random_state: 42}
   # xgboost:                {n_estimators: 300, learning_rate: 0.05, max_depth: 4, random_state: 42, n_jobs: -1}
-
+  #
+  # Soft-voting ensemble (class on ensembles): averages the members' predicted probabilities, then the
+  # threshold is applied to that average. Each member is any type above, with its own name. With tuning on,
+  # the search space is built from each member type's search space (model__rf__max_depth, ...) plus
+  # model__weights (the first member's weight, 0.5-1.0; the second gets 1 - that, so 1.0 = the first member
+  # alone and the second never gets the larger share), inside the nested CV. Put the main model first.
+  # voting(rf+hgb) was more stable (std 0.013) but not better than the random forest alone (0.765 vs 0.768).
+  # type: "voting"
+  # members:
+  #   - {name: "rf",  type: "random_forest",          params: {n_estimators: 200, random_state: 42, n_jobs: -1, class_weight: balanced}}
+  #   - {name: "hgb", type: "hist_gradient_boosting", params: {random_state: 42, class_weight: balanced}}
+  # weights: [1, 1]
 
 tuning:
   enabled: true
-  n_trials: 100
+  n_trials: 50                                       # 100 trials gave the same F1 (0.762)
   n_splits: 3                                        # inner folds that score each candidate (same type as cv)
   random_state: 42                                  # seeds the sampler and those folds
   # Keys are Pipeline parameter names. Types: int / float (low, high, log) or categorical (choices).

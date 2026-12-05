@@ -19,7 +19,9 @@ no_history_days = config["no_history_days"]
 train_raw, test_raw = pd.read_csv("data/train.csv"), pd.read_csv("data/test.csv")
 clientes = pd.read_csv("data/clientes.csv")
 train = add_candidate_features(clean_transactions(train_raw, history=train_raw, is_train=True), clientes)
-test = add_candidate_features(clean_transactions(test_raw, history=train_raw, is_train=False), clientes)
+test = add_candidate_features(clean_transactions(test_raw, history=train_raw, is_train=False), clientes,
+                              labelled=train_raw)                       # test: train.csv's labels, as in predict.py
+labelled_train = train.copy()                                        # train: its own labels (kept for check 10)
 y_train = train["repeat_purchase_90d"]          # the target encoder (encoder: target / onehot_target) learns from it
 train = train.drop(columns=["repeat_purchase_90d", "spend_next_90d"])   # the preprocessor never sees the targets
 
@@ -109,3 +111,41 @@ for encoder in ["onehot", "target", "onehot_target", "ordinal", "count"]:
                       if encoder in ("target", "onehot_target") else [])
     print(f"   {encoder:14s} columns: {out.shape[1]} | rows: {len(out)} (test: {len(test)}) | NaN: {out.isna().sum().sum()}"
           f" | feature names: {len(names)} | target-encoded: {target_encoded}")
+
+print("10) candidate features from class 12 (not model inputs yet)")
+new_columns = ["spend_trend", "count_trend", "purchase_month", "past_repeat_rate", "past_labels_known"]
+print(f"   in train: {all(c in labelled_train.columns for c in new_columns)} | in test: {all(c in test.columns for c in new_columns)}")
+horizon = load_config("config.yaml")["cv"]["label_horizon_days"]
+m = config["past_repeat_smoothing"]
+known = labelled_train.dropna(subset=["purchase_date", "repeat_purchase_90d"])
+prior = known["repeat_purchase_90d"].mean()
+print(f"   train: prior (repeat rate of its labels) = {prior:.4f} | smoothing m = {m} | horizon = {horizon} days")
+
+# Spot-check past_repeat_rate by hand on 3 rows of different customers with a few known labels
+examples = labelled_train[labelled_train["past_labels_known"].between(2, 6)].drop_duplicates("customer_id").head(3)
+for _, row in examples.iterrows():
+    used = known[(known["customer_id"] == row["customer_id"])
+                 & (known["purchase_date"] < row["purchase_date"] - pd.Timedelta(days=horizon))]
+    by_hand = (used["repeat_purchase_90d"].sum() + prior * m) / (len(used) + m)
+    print(f"   customer {row['customer_id']}, purchase of {row['purchase_date'].date()}: labels used "
+          f"{[(d.date().isoformat(), int(y)) for d, y in zip(used['purchase_date'], used['repeat_purchase_90d'])]}")
+    print(f"      by hand: ({int(used['repeat_purchase_90d'].sum())} + {prior:.4f} x {m}) / ({len(used)} + {m}) = {by_hand:.4f}"
+          f" | in the data: {row['past_repeat_rate']:.4f} (n = {row['past_labels_known']}) -> same: "
+          f"{np.isclose(by_hand, row['past_repeat_rate']) and len(used) == row['past_labels_known']}")
+
+# No label used is less than 91 days before the row: recount every row from scratch and check the gap
+def check_gaps(rows, labels, name):
+    pairs = rows[["ID", "customer_id", "purchase_date", "past_labels_known"]].merge(
+        labels[["customer_id", "purchase_date"]], on="customer_id", suffixes=("", "_label"))
+    gap = (pairs["purchase_date"] - pairs["purchase_date_label"]).dt.days
+    used = pairs[gap > horizon]
+    counts = used.groupby("ID").size().reindex(rows["ID"]).fillna(0).to_numpy()
+    print(f"   {name}: smallest gap of a used label: {gap[gap > horizon].min()} days | "
+          f"recounted n equals past_labels_known on every row: {(counts == rows['past_labels_known'].to_numpy()).all()}")
+check_gaps(labelled_train, known, "train")
+train_labels = train_raw.dropna(subset=["purchase_date", "repeat_purchase_90d"]).assign(
+    purchase_date=lambda d: pd.to_datetime(d["purchase_date"]))
+check_gaps(test, train_labels, "test ")
+print(f"   NaN in train: {labelled_train[new_columns].isna().sum().to_dict()}")
+print(f"   NaN in test:  {test[new_columns].isna().sum().to_dict()}")
+

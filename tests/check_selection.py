@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # so "src" can be
 from src.cleaning import clean_transactions
 from src.data import add_candidate_features
 from src.model import MultiSelectorVote, VoteSelector
-from src.preprocessing import build_preprocessor, load_config
+from src.preprocessing import build_preprocessor, load_config, numeric_columns
 
 TARGET, SPEND = "repeat_purchase_90d", "spend_next_90d"
 settings = load_config("config.yaml")
@@ -45,7 +45,7 @@ def show_votes(votes):
 
 
 print("0) pairs with |Spearman| > 0.95 in train, and the column dropped from each")
-corr = X_train[config["numeric_features"]].corr(method="spearman")
+corr = X_train[numeric_columns(config)].corr(method="spearman")      # original + engineered numeric columns
 pairs = corr.where(np.triu(np.ones(corr.shape, dtype=bool), k=1)).stack()
 for (a, b), rho in pairs[pairs.abs() > 0.95].sort_values(ascending=False).items():
     dropped = [col for col in (a, b) if col in config["drop_correlated"]]

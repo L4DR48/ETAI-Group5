@@ -55,6 +55,12 @@ _NUMERIC_IMPUTERS = {
 }
 
 
+def numeric_columns(config):
+    """All numeric model inputs: the original columns (numeric_features) plus the new ones from feature
+    engineering (engineered_features), which config.yaml lists apart."""
+    return config["numeric_features"] + (config.get("engineered_features") or [])
+
+
 def load_config(path="config.yaml"):
     """Read the project settings."""
     with open(path, encoding="utf-8") as f:
@@ -260,7 +266,7 @@ def build_preprocessor(config):
         raise ValueError(f"Unknown encoder: {encoder}. Options: onehot, target, onehot_target, ordinal, count")
 
     columns = ColumnTransformer([
-        ("numeric", Pipeline(numeric_steps), without_dropped(config["numeric_features"])),
+        ("numeric", Pipeline(numeric_steps), without_dropped(numeric_columns(config))),
         *categorical_transformers,
     ])
     no_history = FunctionTransformer(fill_no_history, feature_names_out="one-to-one",

@@ -25,8 +25,10 @@ import yaml
 
 from src.cleaning import TARGET, predictors
 from src.data import load_data
-from src.evaluate import cv_report, evaluate_folds, oof_classification_report, validation_labels
-from src.model import build_pipeline, selection_search_space
+from src.evaluate import cv_report, evaluate_folds, oof_classification_report, threshold_rule, validation_labels
+from src.model import (build_pipeline, describe_params, model_label, model_params_text, model_search_space,
+                       selection_search_space)
+from src.preprocessing import numeric_columns
 from src.results import save_run, save_scores
 from src.validation import build_folds, describe_folds, inner_folds, prepare_raw
 
@@ -39,7 +41,7 @@ def load_config(path: str = "config.yaml") -> dict:
 def model_features(config):
     """The model's input columns, checked against the columns that must never be inputs."""
     preprocessing = config["preprocessing"]
-    features = preprocessing["numeric_features"] + preprocessing["categorical_features"]
+    features = numeric_columns(preprocessing) + preprocessing["categorical_features"]   # original + engineered
     forbidden = set(features) & set(config["data"]["never_features"] + [config["data"]["target"]])
     if forbidden:
         raise ValueError(f"These columns must never be model inputs: {sorted(forbidden)}")
@@ -53,9 +55,10 @@ def main():
         raise ValueError(f"main.py trains the classifier for {TARGET}; config.yaml says {config['data']['target']}")
 
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
-    model_type = config["model"]["type"]
+    model_type = model_label(config["model"])      # the type, or "voting(rf+hgb)" for a soft-voting ensemble
     features = model_features(config)
     cv_config, threshold_config = config["cv"], config.get("threshold", {})
+    rule = threshold_rule(threshold_config)      # "all" / "last" (threshold.choose_on) or "fixed"
     metrics, selection_metric = cv_config["metrics"], cv_config["selection_metric"]
     selection_config = config.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
@@ -64,10 +67,11 @@ def main():
 
     customers = load_data(config["data"]["customers_path"])
     raw = prepare_raw(load_data(config["data"]["train_path"]))
-    folds = build_folds(raw, cv_config, customers, features)
+    smoothing = config["preprocessing"].get("past_repeat_smoothing", 5)
+    folds = build_folds(raw, cv_config, customers, features, smoothing)
 
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   threshold: "
-          f"{'chosen on validation' if threshold_config.get('optimize') else threshold_config.get('default', 0.5)}"
+          f"{'chosen on validation (' + rule + ')' if threshold_config.get('optimize') else threshold_config.get('default', 0.5)}"
           f"   |   feature selection: "
           f"{'min_votes ' + str(selection_config.get('min_votes', 2)) if selection_enabled else 'off'}")
     print(f"Data:  {len(raw)} training rows, {cv_config['n_splits']} time-based folds "
@@ -90,20 +94,17 @@ def main():
     print(f"  {selection_metric}: {untuned:.3f} ± {fold_scores['validation'].std(ddof=1):.3f}   "
           f"threshold: {threshold:.2f}   train-validation gap: {fold_scores['gap'].mean():+.3f}   "
           f"no-model floor: {floor:.3f}")
-    report += (f"Hyperparameters from config.yaml: {config['model'].get('params')}\n\n"
+    report += (f"Hyperparameters from config.yaml: {model_params_text(config['model'])}\n\n"
                + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
-               + f"\n\nThreshold chosen on these validation predictions: {threshold:.2f} "
+               + f"\n\nThreshold chosen on these validation predictions (rule: {rule}): {threshold:.2f} "
                  "(so the scores above are slightly optimistic)"
                + f"\nNo-model floor (class proportion for everyone, same folds): {selection_metric} = {floor:.3f} "
                  f"at threshold {floor_threshold:.2f}")
     final_scores = fold_scores
 
     if tuning_enabled:
-        search_spaces = tuning_config.get("search_spaces") or {}
-        if model_type not in search_spaces:
-            raise ValueError(f"tuning is enabled but config.yaml has no tuning.search_spaces for "
-                             f"'{model_type}'. Add one, or set tuning.enabled: false.")
-        search_space = dict(search_spaces[model_type])
+        # voting: built from each member type's search space, plus the weights (src/model.py)
+        search_space = model_search_space(config["model"], tuning_config.get("search_spaces") or {})
         if selection_enabled:
             search_space.update(selection_search_space(selection_config))   # min_votes range depends on the method
         n_trials, tuning_seed = tuning_config["n_trials"], tuning_config["random_state"]
@@ -115,7 +116,7 @@ def main():
         # Honest estimate on the same outer folds: each outer fold tunes (hyperparameters and
         # threshold) on folds made of its own training rows only
         print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
-        nested_inner = inner_folds(raw, cv_config, tuning_config["n_splits"], customers, features)
+        nested_inner = inner_folds(raw, cv_config, tuning_config["n_splits"], customers, features, smoothing)
         final_scores, oof_proba = nested_cross_validate(
             pipeline, folds, nested_inner, metrics, selection_metric, threshold_config,
             search_space, n_trials, tuning_seed,
@@ -128,12 +129,13 @@ def main():
         # What is kept: the same procedure once, on the folds of all the training rows
         pipeline, threshold, study = tune_pipeline(pipeline, folds, selection_metric, threshold_config,
                                                    search_space, n_trials, tuning_seed)
+        # voting: one line per member, then the weights
+        chosen = describe_params(study.best_params, config["model"]) + [f"{'threshold':<20s} {threshold:.2f}"]
         print("  Chosen hyperparameters:")
-        for name, value in study.best_params.items():
-            print(f"    {name.replace('model__', ''):<20s} {value:.4g}" if isinstance(value, float)
-                  else f"    {name.replace('model__', ''):<20s} {value}")
-        print(f"    {'threshold':<20s} {threshold:.2f}")
-        report += "\n\n" + tuning_report(study, final_scores, selection_metric)
+        for line in chosen:
+            print(f"    {line}")
+        report += ("\n\n" + tuning_report(study, final_scores, selection_metric)
+                   + "\n\nChosen hyperparameters (final model):\n" + "\n".join(f"  {line}" for line in chosen))
 
     print(f"\nAll metrics ({'tuned model, nested CV' if tuning_enabled else 'default hyperparameters'}, "
           f"mean ± std over the folds)")
@@ -145,7 +147,8 @@ def main():
     report += "\n\n" + oof_classification_report(validation_labels(folds, oof_proba.index), oof_proba, row_threshold)
 
     # Final model: all training rows, cleaned as in training, with the chosen threshold
-    X_all = predictors(raw, is_train=True, history=raw, lookup=customers, features=features)
+    X_all = predictors(raw, is_train=True, history=raw, lookup=customers, features=features,
+                       label_horizon_days=cv_config["label_horizon_days"], past_repeat_smoothing=smoothing)
     y_all = raw.set_index("ID")[TARGET].loc[X_all.index].astype(int)
     pipeline.fit(X_all, y_all)
     refit = (f"Final model: {model_type} refit on all {len(X_all)} training rows; "
@@ -160,14 +163,16 @@ def main():
            "scaler": config["preprocessing"]["scaler"],
            "imputer": config["preprocessing"].get("imputation", {}).get("numeric_strategy", "median"),
            "feature_selection": (f"min_votes {pipeline.named_steps['select'].min_votes}" if selection_enabled else "off"),
-           "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
-           "threshold": threshold, "metric": selection_metric, "mean": final_scores["validation"].mean(),
+           "params": model_params_text(config["model"]), "tuned_params": str(study.best_params) if tuning_enabled else "",
+           "threshold": threshold, "threshold_rule": rule, "metric": selection_metric,
+           "mean": final_scores["validation"].mean(),
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
     runs = save_scores(config.get("output", {}).get("scoreboard", "results/runs.csv"), row)
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
     board = (same.sort_values("mean", ascending=False)
-             [["run", "model", "tuned", "imputer", "feature_selection", "threshold", "mean", "std", "untuned", "floor"]]
+             [["run", "model", "tuned", "imputer", "feature_selection", "threshold", "threshold_rule", "mean", "std",
+               "untuned", "floor"]]
              .rename(columns={"mean": selection_metric})
              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")

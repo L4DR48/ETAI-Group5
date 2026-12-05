@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 
 
+LABEL = "repeat_purchase_90d"     # the classification target (also TARGET in src/cleaning.py)
+
 # The six category columns, defined once for the whole project
 CATEGORICALS = ["payment_type", "salesperson", "commercial_zone",
                 "transport_method", "warehouse", "document_series"]
@@ -655,10 +657,49 @@ def future_spend(group, days=90):
     return pd.Series(totals, index=group.index, dtype=float)
 
 
-def add_candidate_features(data, clientes):
-    """Add the three features the group kept: gap_ratio, tax_rate and island_missing.
-    Uses only the row itself and the customer table, so it works the same on train, test
-    and one new purchase. Rows are never added, removed or reordered."""
+def past_repeat_features(data, labelled, label_horizon_days=90, smoothing=5):
+    """past_labels_known and past_repeat_rate for each row of `data`, from the labelled history.
+
+    For a purchase of customer c on date t, the labels used are those of c's purchases in `labelled`
+    dated strictly before t - label_horizon_days: a 90-day label is only known once its 90 days
+    have passed, so no label from the future is ever used. Rows without a date or a label in
+    `labelled` (e.g. the empty rows) are ignored.
+      past_labels_known = n, the number of those labels (0 when none is known yet)
+      past_repeat_rate  = (repeats + prior * m) / (n + m), with m = `smoothing` (m = 0: the raw rate)
+    The prior is the repeat rate of all the labels in `labelled` (for a validation fold: its training
+    rows; for test: train.csv), so a rate built on few labels is pulled towards it, and n = 0 gives
+    the prior itself."""
+    known = labelled.dropna(subset=["purchase_date", LABEL])[["customer_id", "purchase_date", LABEL]].copy()
+    known["purchase_date"] = pd.to_datetime(known["purchase_date"])
+    prior = known[LABEL].mean()
+    # For each customer: label dates in order, and the running number of repeats up to each one
+    by_customer = {c: (g["purchase_date"].to_numpy(), np.cumsum(g[LABEL].to_numpy()))
+                   for c, g in known.sort_values("purchase_date", kind="stable").groupby("customer_id")}
+
+    cutoffs = pd.to_datetime(data["purchase_date"]) - pd.Timedelta(days=label_horizon_days)
+    n = np.zeros(len(data))
+    repeats = np.zeros(len(data))
+    for i, (customer, cutoff) in enumerate(zip(data["customer_id"], cutoffs)):
+        if customer in by_customer and pd.notna(cutoff):
+            dates, cumulative = by_customer[customer]
+            used = np.searchsorted(dates, cutoff.to_datetime64(), side="left")   # labels dated < cutoff
+            n[i] = used
+            repeats[i] = cumulative[used - 1] if used else 0
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rate = (repeats + prior * smoothing) / (n + smoothing)
+    rate = np.where(n + smoothing == 0, prior, rate)    # only with m = 0 and no known label
+    return pd.DataFrame({"past_labels_known": n.astype(int), "past_repeat_rate": rate}, index=data.index)
+
+
+def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90, past_repeat_smoothing=5):
+    """Add the candidate features: gap_ratio, tax_rate, island_missing (the three kept), and
+    spend_trend, count_trend, purchase_month, past_repeat_rate, past_labels_known (class 12,
+    Section 7; to be tested before they go into config.yaml).
+
+    Everything uses only the row itself and the customer table, except past_repeat_rate and
+    past_labels_known, which also use `labelled`: purchases with known labels (default: `data`
+    itself, when it has the target, i.e. training rows). Without labels they are NaN.
+    It works the same on train, test and one new purchase. Rows are never added, removed or reordered."""
     out = data.copy()
 
     # gap_ratio: days since the last purchase / the customer's usual gap (needs 2+ past purchases)
@@ -681,6 +722,24 @@ def add_candidate_features(data, clientes):
         clientes[["customer_id", "island"]], on="customer_id", how="left", validate="many_to_one"
     )["island"]
     out["island_missing"] = island.isna().astype("int8").to_numpy()   # same row order as data
+
+    # Trends: the last 90 days minus the 90 days before them (> 0: buying more lately). NaN if an input is NaN
+    out["spend_trend"] = data["spend_90d"] - (data["spend_180d"] - data["spend_90d"])
+    out["count_trend"] = data["purchase_count_90d"] - (data["purchase_count_180d"] - data["purchase_count_90d"])
+
+    # purchase_month: month of the purchase, 1-12 (notebook 02 found a month effect)
+    out["purchase_month"] = pd.to_datetime(data["purchase_date"]).dt.month
+
+    # past_repeat_rate / past_labels_known: the customer's own repeat rate, from labels already known
+    if labelled is None and LABEL in data.columns:
+        labelled = data                                        # training rows: their own labels
+    if labelled is None:
+        out["past_labels_known"] = np.nan
+        out["past_repeat_rate"] = np.nan
+    else:
+        past = past_repeat_features(data, labelled, label_horizon_days, past_repeat_smoothing)
+        out["past_labels_known"] = past["past_labels_known"]
+        out["past_repeat_rate"] = past["past_repeat_rate"]
 
     return out
 

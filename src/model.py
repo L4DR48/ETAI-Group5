@@ -5,7 +5,7 @@ from sklearn.base import BaseEstimator
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import (
     AdaBoostClassifier, BaggingClassifier, GradientBoostingClassifier, GradientBoostingRegressor,
-    HistGradientBoostingClassifier, RandomForestClassifier, RandomForestRegressor,
+    HistGradientBoostingClassifier, RandomForestClassifier, RandomForestRegressor, VotingClassifier,
 )
 from sklearn.feature_selection import (
     RFECV, SelectFdr, SelectFromModel, SelectorMixin, f_classif, f_regression, mutual_info_classif,
@@ -172,11 +172,86 @@ MODELS = {
 
 
 def build_model(model_config):
-    """Unfitted classifier from the "model" section of config.yaml (type + params)."""
+    """Unfitted classifier from the "model" section of config.yaml (type + params).
+    type "voting": soft-voting ensemble (class on ensembles) of model_config["members"], each
+    {name, type, params} built by this same function; it averages the members' predicted
+    probabilities (weighted by model_config["weights"], equal if missing), and the decision
+    threshold is then applied to that average, as for any model."""
     model_type = model_config["type"]
+    if model_type == "voting":
+        members = model_config.get("members") or []
+        if len(members) < 2:
+            raise ValueError("model.type 'voting' needs at least 2 entries in model.members")
+        if any(member["type"] == "voting" for member in members):
+            raise ValueError("A voting member can't be another voting model")
+        return VotingClassifier([(member["name"], build_model(member)) for member in members],
+                                voting="soft", weights=model_config.get("weights"))
     if model_type not in MODELS:
-        raise ValueError(f"Unknown model type: {model_type}. Options: {list(MODELS)}")
+        raise ValueError(f"Unknown model type: {model_type}. Options: {list(MODELS) + ['voting']}")
     return MODELS[model_type](**(model_config.get("params") or {}))
+
+
+def model_label(model_config):
+    """Short name for prints and the scoreboard: the type, or "voting(rf+hgb)" for an ensemble."""
+    if model_config["type"] == "voting":
+        return "voting(" + "+".join(member["name"] for member in model_config["members"]) + ")"
+    return model_config["type"]
+
+
+def model_params_text(model_config):
+    """The configured hyperparameters as text; for an ensemble, each member's and the weights."""
+    if model_config["type"] == "voting":
+        members = "; ".join(f"{m['name']}={m['type']} {m.get('params') or {}}" for m in model_config["members"])
+        return f"{members}; weights={model_config.get('weights')}"
+    return str(model_config.get("params"))
+
+
+def model_search_space(model_config, search_spaces):
+    """What tuning searches for the model. A single model: tuning.search_spaces[type].
+    "voting": built from each member type's search space, model__X renamed model__<name>__X
+    (e.g. model__rf__max_depth), plus, with 2 members, model__weights = the first member's
+    weight between 0.5 and 1.0 (the second gets 1 - that, so it never gets the larger share, and
+    1.0 = the first member alone; see pipeline_params in src/tuning.py)."""
+    members = model_config["members"] if model_config["type"] == "voting" else [model_config]
+    missing = [m["type"] for m in members if m["type"] not in search_spaces]
+    if missing:
+        raise ValueError(f"tuning is enabled but config.yaml has no tuning.search_spaces for {missing}. "
+                         "Add one, or set tuning.enabled: false.")
+    if model_config["type"] != "voting":
+        return dict(search_spaces[model_config["type"]])
+    space = {}
+    for member in members:
+        for name, spec in search_spaces[member["type"]].items():
+            space[name.replace("model__", f"model__{member['name']}__", 1)] = spec
+    if len(members) == 2:
+        # 0.5-1.0: the first member always gets at least half; 1.0 = the first member alone (second gets 0)
+        space["model__weights"] = {"type": "first_weight", "low": 0.5, "high": 1.0}
+    return space
+
+
+def describe_params(params, model_config):
+    """Chosen hyperparameters as text lines. For an ensemble: one line per member, then the weights."""
+    def show(value):
+        return f"{value:.4g}" if isinstance(value, float) else str(value)
+
+    if model_config["type"] != "voting":
+        return [f"{name.replace('model__', ''):<20s} {show(value)}" for name, value in params.items()]
+    lines, used = [], set()
+    for member in model_config["members"]:
+        prefix = f"model__{member['name']}__"
+        chosen = {name: value for name, value in params.items() if name.startswith(prefix)}
+        used |= set(chosen)
+        lines.append(f"{member['name']} ({member['type']}): "
+                     + (", ".join(f"{name[len(prefix):]}={show(v)}" for name, v in chosen.items()) or "not tuned"))
+    if "model__weights" in params:          # the tuned weight of the first member; the second gets the rest
+        first = params["model__weights"]
+        weights = [first, 1 - first]
+    else:
+        weights = model_config.get("weights") or [1] * len(model_config["members"])
+    lines.append("weights: " + ", ".join(f"{m['name']} {show(float(w))}" for m, w in zip(model_config["members"], weights)))
+    used.add("model__weights")
+    lines += [f"{name:<20s} {show(value)}" for name, value in params.items() if name not in used]   # e.g. select__min_votes
+    return lines
 
 
 def build_pipeline(preprocessing_config, model_config, selection_config=None, memory=None):

@@ -5,8 +5,9 @@ b) Cleaning each test row alone gives the same result as cleaning all of test to
    so a row never depends on other test rows (needed for the client interface).
 c) One new purchase with all six categories missing goes through without an error.
 d) load_clean reads the processed files with categories as text and purchase_date as a date.
-e) add_candidate_features keeps every row in order, adds exactly the three kept features,
-   and gives the same result for each test row alone as for all of test.
+e) add_candidate_features keeps every row in order, adds exactly the candidate features,
+   and gives the same result for each test row alone as for all of test (test learns
+   past_repeat_rate from train's labels).
 """
 import io
 import sys
@@ -70,15 +71,19 @@ for name in ["train_clean", "test_clean"]:
     date_is_date = pd.api.types.is_datetime64_any_dtype(loaded["purchase_date"])
     print(f"   {name}: categories as text: {categories_are_text} | purchase_date as date: {date_is_date}")
 
-print("e) add_candidate_features adds exactly gap_ratio, tax_rate and island_missing")
+CANDIDATES = ["gap_ratio", "tax_rate", "island_missing", "spend_trend", "count_trend", "purchase_month",
+              "past_labels_known", "past_repeat_rate"]
+print("e) add_candidate_features adds exactly the candidate features")
 clientes = pd.read_csv("data/clientes.csv")
-for name, data in [("train", train_clean), ("test ", test_clean)]:
-    features = add_candidate_features(data, clientes)
+for name, data, labelled in [("train", train_clean, None), ("test ", test_clean, train)]:
+    features = add_candidate_features(data, clientes, labelled=labelled)       # train: its own labels
     added = [col for col in features.columns if col not in data.columns]
     same_order = (features["ID"].to_numpy() == data["ID"].to_numpy()).all()
     island = features["island_missing"]
-    print(f"   {name}: rows {len(data)} -> {len(features)} | same order: {same_order} | added: {added} | "
+    print(f"   {name}: rows {len(data)} -> {len(features)} | same order: {same_order} | "
+          f"added exactly the candidates: {added == CANDIDATES} | "
           f"island_missing NaN: {island.isna().sum()}, values: {sorted(island.unique().tolist())}")
-test_features = add_candidate_features(test_clean, clientes)
-one_by_one = pd.concat([add_candidate_features(test_clean.iloc[[i]], clientes) for i in range(len(test_clean))])
+test_features = add_candidate_features(test_clean, clientes, labelled=train)
+one_by_one = pd.concat([add_candidate_features(test_clean.iloc[[i]], clientes, labelled=train)
+                        for i in range(len(test_clean))])
 report("   each test row alone vs all of test", one_by_one, test_features)

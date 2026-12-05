@@ -399,11 +399,15 @@ def clean_transactions(data, history, is_train):
     return out
 
 
-def predictors(raw, is_train, history, lookup, features):
+def predictors(raw, is_train, history, lookup, features, labelled=None, label_horizon_days=90,
+               past_repeat_smoothing=5):
     """Raw purchases -> clean_transactions -> add_candidate_features, indexed by ID, keeping only
-    the listed feature columns. `lookup` is the customer table (for island_missing)."""
+    the listed feature columns. `lookup` is the customer table (for island_missing).
+    `history` (targets dropped) is what cleaning checks the rows against; `labelled` (with targets)
+    is what past_repeat_rate learns from (default: the rows themselves, when they have labels)."""
     cleaned = clean_transactions(
         raw, history=history, is_train=is_train
     )
-    engineered = add_candidate_features(cleaned, lookup)
+    engineered = add_candidate_features(cleaned, lookup, labelled=labelled, label_horizon_days=label_horizon_days,
+                                        past_repeat_smoothing=past_repeat_smoothing)
     return engineered.set_index("ID")[features]
