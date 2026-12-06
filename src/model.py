@@ -1,10 +1,10 @@
 """The model Pipeline: preprocessor -> optional VoteSelector (class 08, Section 4) -> classifier."""
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator
+from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import (
-    AdaBoostClassifier, BaggingClassifier, GradientBoostingClassifier, GradientBoostingRegressor,
+    AdaBoostClassifier, BaggingClassifier, ExtraTreesClassifier, GradientBoostingClassifier, GradientBoostingRegressor,
     HistGradientBoostingClassifier, RandomForestClassifier, RandomForestRegressor, VotingClassifier,
 )
 from sklearn.feature_selection import (
@@ -14,6 +14,7 @@ from sklearn.feature_selection import (
 from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.naive_bayes import GaussianNB
+from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.random_projection import GaussianRandomProjection
 from sklearn.tree import DecisionTreeClassifier
@@ -157,6 +158,38 @@ def _xgboost(**params):
     return XGBClassifier(**params)
 
 
+class SimpleMLP(ClassifierMixin, BaseEstimator):
+    """
+    MLPClassifier with the hidden layers given as two numbers: hidden_units (neurons per layer)
+    and n_layers. MLPClassifier wants hidden_layer_sizes as a tuple, e.g. (64, 64), which Optuna
+    can't search from config.yaml; two ints can be (model__hidden_units, model__n_layers).
+    The network is built in fit as hidden_layer_sizes = (hidden_units,) * n_layers.
+    """
+
+    def __init__(self, hidden_units=64, n_layers=1, alpha=1e-4, learning_rate_init=1e-3, max_iter=500,
+                 early_stopping=True, random_state=None):
+        self.hidden_units = hidden_units
+        self.n_layers = n_layers
+        self.alpha = alpha
+        self.learning_rate_init = learning_rate_init
+        self.max_iter = max_iter
+        self.early_stopping = early_stopping
+        self.random_state = random_state
+
+    def fit(self, X, y):
+        self.model_ = MLPClassifier(hidden_layer_sizes=(self.hidden_units,) * self.n_layers, alpha=self.alpha,
+                                    learning_rate_init=self.learning_rate_init, max_iter=self.max_iter,
+                                    early_stopping=self.early_stopping, random_state=self.random_state).fit(X, y)
+        self.classes_ = self.model_.classes_
+        return self
+
+    def predict_proba(self, X):
+        return self.model_.predict_proba(X)
+
+    def predict(self, X):
+        return self.model_.predict(X)
+
+
 MODELS = {
     "dummy": DummyClassifier,
     "logistic_regression": LogisticRegression,
@@ -168,6 +201,8 @@ MODELS = {
     "gradient_boosting": GradientBoostingClassifier,
     "hist_gradient_boosting": HistGradientBoostingClassifier,
     "xgboost": _xgboost,
+    "extra_trees": ExtraTreesClassifier,
+    "mlp": SimpleMLP,
 }
 
 
