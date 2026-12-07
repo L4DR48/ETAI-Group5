@@ -1,4 +1,5 @@
-"""The model Pipeline: preprocessor -> optional VoteSelector (class 08, Section 4) -> classifier."""
+"""The model Pipeline: preprocessor -> optional selector (VoteSelector, class 08 Section 4; MultiSelectorVote;
+ProbeSelector) -> classifier."""
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, ClassifierMixin
@@ -12,6 +13,7 @@ from sklearn.feature_selection import (
     mutual_info_regression,
 )
 from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression
+from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neural_network import MLPClassifier
@@ -138,6 +140,120 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
         votes = self.votes_.to_numpy()
         mask = votes >= self.required_votes()
         return mask if mask.any() else votes == votes.max()     # never leave the model with 0 columns
+
+
+PROBE_FOREST = {"n_estimators": 200, "min_samples_leaf": 14, "max_features": "sqrt", "class_weight": "balanced"}
+
+
+class ProbeSelector(SelectorMixin, BaseEstimator):
+    """
+    Keeps only the variables that are more important than a column of pure noise, the "probe"
+    (the idea of Boruta: Kursa & Rudnicki, 2010, Journal of Statistical Software 36(11)). Here the
+    probe is random_noise, a column the data already has. The probe itself is always dropped.
+
+    fit uses the training rows of the fold only (as every selector here):
+      1. The rows arrive sorted by purchase date, so the latest `holdout_fraction` of them become an
+         inner holdout and the rest fit the forest (time order, like the folds themselves).
+      2. n_repeats times: a random forest (`forest_params`, a new seed each time) is fitted and each
+         variable's permutation importance is measured on the holdout: how much ROC AUC drops when
+         its columns are shuffled. ROC AUC, not F1, because it doesn't depend on a threshold.
+      3. A variable is kept if it beats the probe: on the mean over the repeats (min_wins=None), or in
+         at least `min_wins` of the n_repeats (each repeat compares the variable and the probe on the
+         same forest). If no variable beats it, the one with the highest mean importance is kept.
+
+    Why permutation importance on held-out rows and not the forest's impurity importance: impurity
+    importance is measured on the training rows and favours continuous columns with many possible
+    splits, such as random_noise itself, so noise would look important.
+
+    One-hot columns are grouped by their original variable (group_categoricals): all the columns of
+    a variable are shuffled together (with the same row order, so each row stays a valid one-hot row)
+    and the variable is kept or dropped as a whole. Column by column, a rare level carries little on
+    its own and a variable would be dropped piecemeal; the question is whether the variable (e.g.
+    salesperson) is useful, not one of its levels.
+
+    Caveat: with correlated variables, permutation importance understates each one (the forest
+    still has the partner), so "below the probe" means "no information the other variables don't
+    already carry", not "useless".
+
+    After fit: importances_ (variable x repeat), summary_ (mean, std, wins against the probe, kept),
+    groups_ (the variable of each input column).
+    """
+
+    def __init__(self, probe="random_noise", n_repeats=10, min_wins=None, holdout_fraction=0.25,
+                 group_categoricals=True, categorical_features=(), forest_params=None, random_state=None,
+                 task="classification"):
+        self.probe = probe
+        self.n_repeats = n_repeats
+        self.min_wins = min_wins
+        self.holdout_fraction = holdout_fraction
+        self.group_categoricals = group_categoricals
+        self.categorical_features = categorical_features
+        self.forest_params = forest_params
+        self.random_state = random_state
+        self.task = task
+
+    def _variable(self, column):
+        """The original variable of a preprocessed column: "numeric__gap_ratio" -> "gap_ratio",
+        "categorical__salesperson_VLOOKUP Master 1" -> "salesperson" (when grouping)."""
+        name = column.split("__", 1)[-1]                    # drop the ColumnTransformer prefix
+        if self.group_categoricals:
+            # longest match first, in case one categorical name starts with another
+            for original in sorted(self.categorical_features, key=len, reverse=True):
+                if name == original or name.startswith(original + "_"):
+                    return original
+        return name
+
+    def fit(self, X, y):
+        if self.task != "classification":
+            raise ValueError("ProbeSelector scores ROC AUC, so it is for the classification task only")
+        if not hasattr(X, "columns"):
+            raise ValueError("ProbeSelector needs the column names (the preprocessor outputs pandas)")
+        if self.min_wins is not None and not 1 <= self.min_wins <= self.n_repeats:
+            raise ValueError(f"min_wins must be null or between 1 and n_repeats ({self.n_repeats})")
+        columns = np.asarray(X.columns, dtype=object)
+        self.groups_ = pd.Series([self._variable(c) for c in columns], index=columns)
+        if self.probe not in set(self.groups_):
+            raise ValueError(f"The probe column '{self.probe}' is not among the inputs: add it to "
+                             "preprocessing.numeric_features (main.py does it when method is 'probe')")
+
+        values, target = np.asarray(X, dtype=float), np.asarray(y)
+        split = int(round(len(values) * (1 - self.holdout_fraction)))     # earliest rows fit, latest score
+        fit_X, fit_y, hold_X, hold_y = values[:split], target[:split], values[split:], target[split:]
+        variables = list(dict.fromkeys(self.groups_))                     # in column order
+        positions = {v: np.flatnonzero(self.groups_.to_numpy() == v) for v in variables}
+
+        rng = np.random.default_rng(self.random_state)
+        importances = np.zeros((len(variables), self.n_repeats))
+        for r in range(self.n_repeats):
+            seed = int(rng.integers(2**31 - 1))
+            forest = RandomForestClassifier(**(self.forest_params or PROBE_FOREST), random_state=seed,
+                                            n_jobs=-1).fit(fit_X, fit_y)
+            base = roc_auc_score(hold_y, forest.predict_proba(hold_X)[:, 1])
+            for i, variable in enumerate(variables):
+                shuffled = hold_X.copy()
+                cols = positions[variable]
+                shuffled[:, cols] = hold_X[rng.permutation(len(hold_X))][:, cols]   # whole variable, same order
+                importances[i, r] = base - roc_auc_score(hold_y, forest.predict_proba(shuffled)[:, 1])
+
+        self.importances_ = pd.DataFrame(importances, index=variables,
+                                         columns=[f"repeat_{r + 1}" for r in range(self.n_repeats)])
+        probe = self.importances_.loc[self.probe]
+        wins = (self.importances_.gt(probe, axis=1)).sum(axis=1)          # paired: same forest per repeat
+        mean = self.importances_.mean(axis=1)
+        kept = mean > mean[self.probe] if self.min_wins is None else wins >= self.min_wins
+        kept[self.probe] = False
+        if not kept.any():                                                 # never leave the model with 0 columns
+            kept[mean.drop(self.probe).idxmax()] = True
+        self.summary_ = (pd.DataFrame({"mean": mean, "std": self.importances_.std(axis=1, ddof=1),
+                                       "wins": wins, "kept": kept})
+                         .sort_values("mean", ascending=False))
+        self.support_ = self.groups_.map(kept).to_numpy(dtype=bool)
+        self.n_features_in_ = X.shape[1]
+        self.feature_names_in_ = columns
+        return self
+
+    def _get_support_mask(self):
+        return self.support_
 
 
 def _adaboost(max_depth=1, **params):
@@ -290,20 +406,22 @@ def describe_params(params, model_config):
 
 
 def build_pipeline(preprocessing_config, model_config, selection_config=None, memory=None):
-    """Unfitted Pipeline: "prep" (build_preprocessor) -> "select" (VoteSelector, only when
-    selection_config has enabled: true) -> "model". Steps are named so the tuning search spaces
+    """Unfitted Pipeline: "prep" (build_preprocessor) -> "select" (the selector of
+    feature_selection.method, only when selection_config has enabled: true) -> "model". Steps are named so the tuning search spaces
     can address them (model__max_depth, select__min_votes)."""
     steps = [("prep", build_preprocessor(preprocessing_config))]
     selection_config = selection_config or {}
     if selection_config.get("enabled", False):
-        steps.append(("select", build_selector(selection_config)))
+        steps.append(("select", build_selector(selection_config,
+                                                categorical_features=preprocessing_config["categorical_features"])))
     steps.append(("model", build_model(model_config)))
     return Pipeline(steps, memory=memory)
 
 
-def build_selector(selection_config, task="classification"):
+def build_selector(selection_config, task="classification", categorical_features=()):
     """The feature-selection step named by feature_selection.method: "vote" (VoteSelector, the
-    default) or "multi_vote" (MultiSelectorVote with feature_selection.voters)."""
+    default), "multi_vote" (MultiSelectorVote with feature_selection.voters) or "probe"
+    (ProbeSelector with feature_selection.probe; `categorical_features` lets it group one-hot columns)."""
     method = selection_config.get("method", "vote")
     if method == "vote":
         return VoteSelector(min_votes=selection_config.get("min_votes", 2),
@@ -312,12 +430,43 @@ def build_selector(selection_config, task="classification"):
         return MultiSelectorVote(voters=tuple(selection_config.get("voters", MULTI_VOTE_VOTERS)),
                                  min_votes=selection_config.get("min_votes", "majority"), task=task,
                                  random_state=selection_config.get("random_state"))
-    raise ValueError(f"Unknown feature_selection.method: {method}. Options: vote, multi_vote")
+    if method == "probe":
+        probe = selection_config.get("probe") or {}
+        return ProbeSelector(probe=probe.get("column", "random_noise"), n_repeats=probe.get("n_repeats", 10),
+                             min_wins=probe.get("min_wins"), holdout_fraction=probe.get("holdout_fraction", 0.25),
+                             group_categoricals=probe.get("group_categoricals", True),
+                             categorical_features=tuple(categorical_features),
+                             forest_params=probe.get("forest_params"), task=task,
+                             random_state=selection_config.get("random_state"))
+    raise ValueError(f"Unknown feature_selection.method: {method}. Options: vote, multi_vote, probe")
+
+
+def with_probe(preprocessing_config, selection_config):
+    """The preprocessing settings with the probe column added to numeric_features when the probe
+    selector is on (it needs the column to compare against; the selector always drops it after).
+    Otherwise unchanged, so random_noise never reaches a model by accident."""
+    selection_config = selection_config or {}
+    if not selection_config.get("enabled", False) or selection_config.get("method", "vote") != "probe":
+        return preprocessing_config
+    probe = (selection_config.get("probe") or {}).get("column", "random_noise")
+    if probe in preprocessing_config["numeric_features"]:
+        return preprocessing_config
+    return {**preprocessing_config, "numeric_features": preprocessing_config["numeric_features"] + [probe]}
+
+
+def selection_label(selector):
+    """Short description of a fitted or unfitted selector, for prints and the scoreboard."""
+    if isinstance(selector, ProbeSelector):
+        rule = "mean" if selector.min_wins is None else f"{selector.min_wins}/{selector.n_repeats} wins"
+        return f"probe ({rule})"
+    return f"min_votes {selector.min_votes}"
 
 
 def selection_search_space(selection_config):
     """What tuning searches for the selection step: the config's search_space for "vote";
-    for "multi_vote", select__min_votes between 2 and the number of voters."""
+    for "multi_vote", select__min_votes between 2 and the number of voters; nothing for "probe"."""
+    if selection_config.get("method", "vote") == "probe":
+        return {}                     # fixed rule (beat the noise), not tuned against F1
     if selection_config.get("method", "vote") == "multi_vote":
         n_voters = len(selection_config.get("voters", MULTI_VOTE_VOTERS))
         return {"select__min_votes": {"type": "int", "low": 2, "high": n_voters}}

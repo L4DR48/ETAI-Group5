@@ -26,8 +26,9 @@ import yaml
 from src.cleaning import TARGET, predictors
 from src.data import load_data
 from src.evaluate import cv_report, evaluate_folds, oof_classification_report, threshold_rule, validation_labels
-from src.model import (build_pipeline, describe_params, model_label, model_params_text, model_search_space,
-                       selection_search_space)
+from src.model import (ProbeSelector, build_pipeline, build_selector, describe_params, model_label,
+                       model_params_text, model_search_space, selection_label, selection_search_space,
+                       with_probe)
 from src.preprocessing import numeric_columns
 from src.results import save_run, save_scores
 from src.validation import build_folds, describe_folds, inner_folds, prepare_raw
@@ -51,6 +52,9 @@ def model_features(config):
 def main():
     config_path = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
     config = load_config(config_path)
+    # The probe selector compares every variable with random_noise, so that column must reach it
+    # (the selector drops it again). With any other setting random_noise stays out of the model.
+    config["preprocessing"] = with_probe(config["preprocessing"], config.get("feature_selection"))
     if config["data"]["target"] != TARGET:
         raise ValueError(f"main.py trains the classifier for {TARGET}; config.yaml says {config['data']['target']}")
 
@@ -73,7 +77,7 @@ def main():
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   threshold: "
           f"{'chosen on validation (' + rule + ')' if threshold_config.get('optimize') else threshold_config.get('default', 0.5)}"
           f"   |   feature selection: "
-          f"{'min_votes ' + str(selection_config.get('min_votes', 2)) if selection_enabled else 'off'}")
+          f"{selection_label(build_selector(selection_config)) if selection_enabled else 'off'}")
     print(f"Data:  {len(raw)} training rows, {cv_config['n_splits']} time-based folds "
           f"({cv_config['label_horizon_days']}-day label gap)")
     print(describe_folds(folds, raw))
@@ -157,12 +161,21 @@ def main():
         all_features = pipeline.named_steps["prep"].get_feature_names_out()
         kept = pipeline.named_steps["select"].get_feature_names_out(all_features)
         refit += f"\nFeatures kept: {len(kept)} of {len(all_features)}: {', '.join(kept)}"
+        selector = pipeline.named_steps["select"]
+        if isinstance(selector, ProbeSelector):
+            summary = selector.summary_
+            refit += (f"\nProbe selection: {int(summary['kept'].sum())} of {len(summary) - 1} variables beat "
+                      f"{selector.probe}; dropped: {', '.join(summary.index[~summary['kept']].drop(selector.probe))}")
+            report += ("\n\nProbe selection on all training rows (permutation importance = drop in ROC AUC "
+                       f"on the latest {selector.holdout_fraction:.0%} of the rows, {selector.n_repeats} forests; "
+                       f"wins = repeats where the variable beat {selector.probe}):\n"
+                       + summary.to_string(float_format=lambda v: f"{v:.4f}"))
     report += "\n" + refit + "\n"
 
     row = {"run": run, "data": config["data"]["train_path"], "model": model_type, "tuned": tuning_enabled,
            "scaler": config["preprocessing"]["scaler"],
            "imputer": config["preprocessing"].get("imputation", {}).get("numeric_strategy", "median"),
-           "feature_selection": (f"min_votes {pipeline.named_steps['select'].min_votes}" if selection_enabled else "off"),
+           "feature_selection": (selection_label(pipeline.named_steps["select"]) if selection_enabled else "off"),
            "params": model_params_text(config["model"]), "tuned_params": str(study.best_params) if tuning_enabled else "",
            "threshold": threshold, "threshold_rule": rule, "metric": selection_metric,
            "mean": final_scores["validation"].mean(),

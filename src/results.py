@@ -31,8 +31,18 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     tuning_line = (f"Optuna, {tuning['n_trials']} trials x {tuning['n_splits']} time-based folds, nested CV  "
                    f"random_state={tuning['random_state']}" if tuning.get("enabled") else "off")
     selection = config.get("feature_selection") or {}
-    selection_line = (f"VoteSelector, min_votes={selection.get('min_votes', 2)} (before tuning)"
-                      if selection.get("enabled") else "off")
+    method = selection.get("method", "vote")
+    if not selection.get("enabled"):
+        selection_line = "off"
+    elif method == "probe":
+        probe = selection.get("probe") or {}
+        probe_rule = "mean importance" if probe.get("min_wins") is None else f"{probe['min_wins']} of {probe.get('n_repeats', 10)} repeats"
+        selection_line = (f"ProbeSelector: keep variables that beat {probe.get('column', 'random_noise')} on {probe_rule} "
+                          f"({probe.get('n_repeats', 10)} forests, permutation importance on the latest "
+                          f"{probe.get('holdout_fraction', 0.25):.0%} of each training set); not tuned")
+    else:
+        selector = "VoteSelector" if method == "vote" else "MultiSelectorVote"
+        selection_line = f"{selector}, min_votes={selection.get('min_votes', 2)} (before tuning)"
     rule = threshold.get("choose_on", "all")
     rule_text = "all validation folds pooled" if rule == "all" else "the most recent validation fold only"
     threshold_line = (f"chosen on validation predictions ({rule_text}; choose_on={rule}), grid {threshold.get('grid')}"

@@ -48,7 +48,7 @@ preprocessing:
     "prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value",
     "prior_max_purchase_value", "prior_mean_gap_days", "prior_std_gap_days",
     "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d",
-    "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d",
+    "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d"
   ]
   # Built by add_candidate_features (notebook 03). Originally: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "past_labels_known", "spend_trend", "count_trend", "purchase_month"]
   engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate"]
@@ -102,7 +102,9 @@ preprocessing:
 
 feature_selection:                                    # class 08, Section 6
   enabled: false                                      # never improved F1 (notebook 04, Section 5, and every main.py run)
-  method: "vote"                                      # vote (VoteSelector: forest, boosting, L1) | multi_vote (MultiSelectorVote)
+  # vote (VoteSelector: forest, boosting, L1) | multi_vote (MultiSelectorVote) | probe (ProbeSelector: keep only
+  # the variables more important than random_noise)
+  method: "probe"
   voters: ["f_test", "mutual_info", "random_forest", "rfe"]   # multi_vote only: at least 3 of these
   # vote: an int, 1 (keep almost all) .. 3 (keep only unanimous). multi_vote: "majority" (len(voters) // 2 + 1)
   # or an int between 1 and len(voters). With multi_vote and the 4 voters above, 2 means "2 of 4" and
@@ -112,6 +114,16 @@ feature_selection:                                    # class 08, Section 6
   lasso_alpha: 0.01                                   # L1 voter for the regression task (Lasso)
   search_space:                                       # tuned together with the model when tuning is on (method vote;
     select__min_votes: {type: int, low: 1, high: 3}   # with multi_vote, min_votes is tuned from 2 to len(voters))
+  # method probe (the idea of Boruta: Kursa & Rudnicki, 2010): a variable stays only if it beats a column of pure
+  # noise. main.py adds the probe column to the inputs when this method is on; the selector always drops it.
+  # Nothing here is tuned: the rule is fixed, not chosen on F1.
+  probe:
+    column: "random_noise"
+    n_repeats: 10                                     # forests (a new seed each) and shuffles per variable
+    min_wins: null                                    # null: beat the probe's mean importance | k: beat it in >= k of n_repeats
+    holdout_fraction: 0.25                            # latest share of each fold's training rows, where importance is measured
+    group_categoricals: true                          # one-hot columns judged together, as their original variable
+    forest_params: {n_estimators: 200, min_samples_leaf: 14, max_features: "sqrt", class_weight: balanced}   # V06's tuned forest
 
 model:
   type: "random_forest"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest" | "xgboost" | "extra_trees" | "mlp" | "voting" (see below)
