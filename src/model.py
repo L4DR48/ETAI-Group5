@@ -306,6 +306,47 @@ class SimpleMLP(ClassifierMixin, BaseEstimator):
         return self.model_.predict(X)
 
 
+class CatBoostModel(ClassifierMixin, BaseEstimator):
+    """
+    CatBoostClassifier that finds its categorical columns itself: the columns of X that are not numeric.
+    With preprocessing.encoder "native" the categories arrive as text, and CatBoost encodes them inside
+    its own fit with ordered target statistics: each row's level is encoded with the targets of the rows
+    before it in a random order, so a row's own label never enters its encoding (the same concern as the
+    cross-fitting of our TargetEncoder). Rare and unseen levels need no "infrequent" group. With any
+    other encoder every column is numeric and this is a plain gradient-boosting model.
+    The parameters are CatBoost's own; auto_class_weights="Balanced" plays the role of class_weight.
+    """
+
+    def __init__(self, iterations=500, learning_rate=None, depth=6, l2_leaf_reg=3.0, auto_class_weights=None,
+                 random_state=None, thread_count=-1):
+        self.iterations = iterations
+        self.learning_rate = learning_rate
+        self.depth = depth
+        self.l2_leaf_reg = l2_leaf_reg
+        self.auto_class_weights = auto_class_weights
+        self.random_state = random_state
+        self.thread_count = thread_count
+
+    def fit(self, X, y):
+        from catboost import CatBoostClassifier     # imported here, so the other models run without catboost
+        X = pd.DataFrame(X)
+        self.cat_features_ = [col for col in X.columns if not pd.api.types.is_numeric_dtype(X[col])]
+        self.model_ = CatBoostClassifier(
+            iterations=self.iterations, learning_rate=self.learning_rate, depth=self.depth,
+            l2_leaf_reg=self.l2_leaf_reg, auto_class_weights=self.auto_class_weights,
+            random_seed=self.random_state, thread_count=self.thread_count,
+            verbose=0, allow_writing_files=False)    # no training log, no catboost_info/ folder
+        self.model_.fit(X, np.asarray(y), cat_features=self.cat_features_)
+        self.classes_ = self.model_.classes_
+        return self
+
+    def predict_proba(self, X):
+        return self.model_.predict_proba(pd.DataFrame(X))
+
+    def predict(self, X):
+        return self.classes_[(self.predict_proba(X)[:, 1] >= 0.5).astype(int)]
+
+
 MODELS = {
     "dummy": DummyClassifier,
     "logistic_regression": LogisticRegression,
@@ -319,6 +360,7 @@ MODELS = {
     "xgboost": _xgboost,
     "extra_trees": ExtraTreesClassifier,
     "mlp": SimpleMLP,
+    "catboost": CatBoostModel,
 }
 
 
@@ -405,14 +447,20 @@ def describe_params(params, model_config):
     return lines
 
 
-def build_pipeline(preprocessing_config, model_config, selection_config=None, memory=None):
+def build_pipeline(preprocessing_config, model_config, selection_config=None, memory=None, task="classification"):
     """Unfitted Pipeline: "prep" (build_preprocessor) -> "select" (the selector of
     feature_selection.method, only when selection_config has enabled: true) -> "model". Steps are named so the tuning search spaces
-    can address them (model__max_depth, select__min_votes)."""
-    steps = [("prep", build_preprocessor(preprocessing_config))]
+    can address them (model__max_depth, select__min_votes).
+    task: "classification" (the default) or "regression"; the target encoder and the selector use it."""
+    steps = [("prep", build_preprocessor(preprocessing_config, task=task))]
     selection_config = selection_config or {}
     if selection_config.get("enabled", False):
-        steps.append(("select", build_selector(selection_config,
+        if preprocessing_config.get("encoder") == "native":
+            raise ValueError("Feature selection needs numeric columns: use another encoder or turn selection off")
+        if task == "regression" and selection_config.get("method", "vote") == "probe":
+            raise ValueError("feature_selection.method 'probe' is for classification only (ProbeSelector "
+                             "measures ROC AUC): use 'vote' or 'multi_vote' for the regression, or turn selection off")
+        steps.append(("select", build_selector(selection_config, task=task,
                                                 categorical_features=preprocessing_config["categorical_features"])))
     steps.append(("model", build_model(model_config)))
     return Pipeline(steps, memory=memory)
@@ -424,8 +472,10 @@ def build_selector(selection_config, task="classification", categorical_features
     (ProbeSelector with feature_selection.probe; `categorical_features` lets it group one-hot columns)."""
     method = selection_config.get("method", "vote")
     if method == "vote":
+        # task and lasso_alpha: the regression version of the voters (lasso_alpha is only used there)
         return VoteSelector(min_votes=selection_config.get("min_votes", 2),
-                            random_state=selection_config.get("random_state"))
+                            random_state=selection_config.get("random_state"), task=task,
+                            lasso_alpha=selection_config.get("lasso_alpha", 0.01))
     if method == "multi_vote":
         return MultiSelectorVote(voters=tuple(selection_config.get("voters", MULTI_VOTE_VOTERS)),
                                  min_votes=selection_config.get("min_votes", "majority"), task=task,

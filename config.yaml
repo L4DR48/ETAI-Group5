@@ -80,7 +80,8 @@ preprocessing:
   # Categorical encoder: onehot (one column per level) | target (each level -> mean target of its training
   # rows, cross-fitted) | onehot_target (target encoding for the columns with more than target_encoder_min_levels
   # levels, i.e. transport_method; one-hot for the rest) | ordinal (one integer per level, for trees) |
-  # count (each level -> its number of training rows). Compared in notebook 04, Section 6.
+  # count (each level -> its number of training rows) | native (no encoding: the levels reach the model as text;
+  # only for model type catboost, which encodes them itself). Compared in notebook 04, Section 6.
   encoder: "onehot_target"
   target_encoder_min_levels: 20
   encoder_random_state: 42                            # TargetEncoder's internal cross-fitting folds
@@ -126,7 +127,7 @@ feature_selection:                                    # class 08, Section 6
     forest_params: {n_estimators: 200, min_samples_leaf: 14, max_features: "sqrt", class_weight: balanced}   # V06's tuned forest
 
 model:
-  type: "random_forest"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest" | "xgboost" | "extra_trees" | "mlp" | "voting" (see below)
+  type: "random_forest"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest" | "xgboost" | "extra_trees" | "mlp" | "catboost" | "voting" (see below)
   params: {n_estimators: 200, random_state: 42, n_jobs: -1, class_weight: balanced}
   # logistic_regression:    {max_iter: 2000, class_weight: balanced}
   # naive_bayes:            {}
@@ -140,6 +141,8 @@ model:
   # xgboost:                {n_estimators: 300, learning_rate: 0.05, max_depth: 4, random_state: 42, n_jobs: -1}
   # extra_trees:            {n_estimators: 200, random_state: 42, n_jobs: -1, class_weight: balanced}
   # mlp:                    {hidden_units: 64, n_layers: 1, max_iter: 500, early_stopping: true, random_state: 42}
+  # catboost:               {iterations: 500, depth: 6, auto_class_weights: Balanced, random_state: 42}
+  #                         with preprocessing.encoder: "native", so CatBoost encodes the categoricals itself
   #
   # Soft-voting ensemble (class on ensembles): averages the members' predicted probabilities, then the
   # threshold is applied to that average. Each member is any type above, with its own name. With tuning on,
@@ -216,6 +219,11 @@ tuning:
       model__n_layers: {type: int, low: 1, high: 3}
       model__alpha: {type: float, low: 0.00001, high: 1.0, log: true}
       model__learning_rate_init: {type: float, low: 0.0001, high: 0.01, log: true}
+    catboost:
+      model__iterations: {type: int, low: 100, high: 1000, log: true}
+      model__learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      model__depth: {type: int, low: 3, high: 8}
+      model__l2_leaf_reg: {type: float, low: 1.0, high: 30.0, log: true}
 
 output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file

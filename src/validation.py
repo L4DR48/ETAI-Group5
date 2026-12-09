@@ -17,7 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from src.cleaning import SPEND, TARGET, predictors
+from src.cleaning import SPEND, TARGET, clean_transactions, predictors
 
 
 @dataclass
@@ -109,6 +109,25 @@ def build_folds(raw, cv_config, customers, features, past_repeat_smoothing=5):
         y_val = val_raw.set_index("ID")[TARGET].loc[X_val.index].astype(int)
         folds.append(Fold(X_train, y_train, X_val, y_val))
     return folds
+
+
+def spend_targets(raw):
+    """spend_next_90d by ID after cleaning: includes the targets recovered from later purchases
+    (notebook 01, Section 5). NaN for customers who didn't return and for the returners whose spend
+    can't be recovered (the purchases it depends on are not in the data)."""
+    return clean_transactions(raw, history=raw, is_train=True).set_index("ID")[SPEND]
+
+
+def regression_folds(folds, spend):
+    """The classification folds restricted to rows with a known spend, with the spend as y. The other
+    rows are not removed from the data: they are still purchase history for the features."""
+    out = []
+    for fold in folds:
+        train = spend.reindex(fold.X_train.index)
+        val = spend.reindex(fold.X_val.index)
+        out.append(Fold(fold.X_train[train.notna().to_numpy()], train.dropna(),
+                        fold.X_val[val.notna().to_numpy()], val.dropna()))
+    return out
 
 
 def describe_folds(folds, raw):

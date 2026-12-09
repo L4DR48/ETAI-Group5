@@ -198,8 +198,15 @@ def names_after_drop(transformer, input_features):
     return [name for name in input_features if name not in transformer.kw_args["columns"]]
 
 
-def build_preprocessor(config):
-    """Unfitted preprocessor described by the "preprocessing" section of config.yaml."""
+TASKS = ("classification", "regression")
+
+
+def build_preprocessor(config, task="classification"):
+    """Unfitted preprocessor described by the "preprocessing" section of config.yaml.
+    task: "classification" (y = repeat_purchase_90d, 0/1) or "regression" (y = the spend). Only the
+    target encoder depends on it: it learns from y, so it must know what kind of target y is."""
+    if task not in TASKS:
+        raise ValueError(f"Unknown task: {task}. Options: {list(TASKS)}")
     imputation = config.get("imputation", {})
     dropped = config.get("drop_correlated") or []
     without_dropped = lambda columns: [col for col in columns if col not in dropped]   # noqa: E731
@@ -229,11 +236,16 @@ def build_preprocessor(config):
 
     # Categorical branches: missing is its own category in both, then
     #   one-hot: rare and unseen levels go to "infrequent";
-    #   target:  each level becomes the mean target of its training rows. TargetEncoder cross-fits inside
+    #   target:  each level becomes the mean target of its training rows: the repeat rate in the
+    #            classification, the mean spend in the regression. TargetEncoder cross-fits inside
     #            fit (each training row is encoded without its own label), and it is fitted on each
     #            training fold only, like every step of the Pipeline. Unseen levels get the overall mean.
+    #            It gets the same y as the rest of the pipeline: if the regression is trained on
+    #            log(spend), the encoder sees the log too.
     #   ordinal: one integer per level (unseen levels -1); for tree models.
     #   count:   each level replaced by its number of training rows (unseen levels 0).
+    #   native:  no encoding: the levels reach the model as text, for a model that encodes them itself
+    #            inside its own fit (CatBoost). Only CatBoost accepts text columns.
     def categorical_branch(encoder):
         return Pipeline([
             ("to_object", FunctionTransformer(to_object, feature_names_out="one-to-one")),
@@ -243,8 +255,11 @@ def build_preprocessor(config):
 
     onehot = OneHotEncoder(handle_unknown="infrequent_if_exist", min_frequency=config.get("min_frequency", 20),
                            sparse_output=False)
-    target = TargetEncoder(target_type="binary",
-                    cv=KFold(n_splits=5, shuffle=True, random_state=config.get("encoder_random_state")))
+    # "binary" for the 0/1 repeat target; "continuous" for the spend. With "binary" and the spend there is
+    # no error, but each spend becomes its position among the distinct values (0, 1, 2, ...) and the
+    # encoder averages those positions, not euros. The same shuffled KFold works for both kinds of target.
+    target = TargetEncoder(target_type="binary" if task == "classification" else "continuous",
+                           cv=KFold(n_splits=5, shuffle=True, random_state=config.get("encoder_random_state")))
     categorical = config["categorical_features"]
     encoder = config.get("encoder", "onehot")
     if encoder == "onehot":
@@ -256,6 +271,8 @@ def build_preprocessor(config):
         categorical_transformers = [("categorical", categorical_branch(ordinal), categorical)]
     elif encoder == "count":
         categorical_transformers = [("categorical", categorical_branch(count_encoder()), categorical)]
+    elif encoder == "native":
+        categorical_transformers = [("categorical", categorical_branch("passthrough"), categorical)]
     elif encoder == "onehot_target":
         min_levels = config.get("target_encoder_min_levels", 20)
         few = partial(categoricals_by_levels, columns=categorical, min_levels=min_levels, many=False)
@@ -263,7 +280,7 @@ def build_preprocessor(config):
         categorical_transformers = [("categorical", categorical_branch(onehot), few),
                                     ("categorical_target", categorical_branch(target), many)]
     else:
-        raise ValueError(f"Unknown encoder: {encoder}. Options: onehot, target, onehot_target, ordinal, count")
+        raise ValueError(f"Unknown encoder: {encoder}. Options: onehot, target, onehot_target, ordinal, count, native")
 
     columns = ColumnTransformer([
         ("numeric", Pipeline(numeric_steps), without_dropped(numeric_columns(config))),
@@ -280,6 +297,8 @@ def build_preprocessor(config):
     # Optional last step (class 12): append how unusual each row is, as one more feature
     anomaly = config.get("anomaly") or {}
     if anomaly.get("method", "none") != "none":
+        if encoder == "native":
+            raise ValueError("The anomaly score needs numeric columns: use another encoder or anomaly.method: none")
         steps.append(("anomaly", AnomalyScore(method=anomaly["method"], n_neighbors=anomaly.get("n_neighbors", 20),
                                               random_state=anomaly.get("random_state"))))
     preprocessor = Pipeline(steps)
