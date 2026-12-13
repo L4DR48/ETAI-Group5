@@ -51,7 +51,12 @@ def main():
     selection_config = regression.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
     tuning_config = regression.get("tuning") or {}
-    tuning_enabled = tuning_config.get("enabled", False)
+    # A model without hyperparameters (linear_regression, dummy) has nothing to tune: tuning is skipped for it
+    search_space = (model_search_space(model_config, tuning_config.get("search_spaces") or {})
+                    if tuning_config.get("enabled", False) else {})
+    if selection_enabled and tuning_config.get("enabled", False):
+        search_space.update(selection_search_space(selection_config))
+    tuning_enabled = bool(search_space)
 
     customers = load_data(config["data"]["customers_path"])
     raw = prepare_raw(load_data(config["data"]["train_path"]))
@@ -90,9 +95,6 @@ def main():
     final_scores = fold_scores
 
     if tuning_enabled:
-        search_space = model_search_space(model_config, tuning_config.get("search_spaces") or {})
-        if selection_enabled:
-            search_space.update(selection_search_space(selection_config))
         n_trials, tuning_seed = tuning_config["n_trials"], tuning_config["random_state"]
 
         import optuna        # only needed when tuning
@@ -122,7 +124,7 @@ def main():
                    + "\n\nChosen hyperparameters (final model):\n" + "\n".join(f"  {line}" for line in chosen))
 
     print(f"\nAll metrics ({'tuned model, nested CV' if tuning_enabled else 'default hyperparameters'}, "
-          f"mean ± std over the folds; EUR except rmse_log and r2)")
+          f"mean ± std over the folds; EUR except r2)")
     for name in metrics:
         print(f"  {name:<12s} {final_scores[name].mean():>10,.3f} ± {final_scores[name].std(ddof=1):,.3f}")
     truth = validation_targets(folds, oof.index)
