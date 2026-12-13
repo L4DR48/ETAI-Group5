@@ -228,7 +228,8 @@ tuning:
 regression:                                          
   # Spend columns kept in EUR: no log1p and no capping on the money columns (the big customers are the ones the
   # error is made of, so squeezing them hides what RMSE measures). The counts and gaps keep their log1p.
-  # Remove this block (preprocessing: {}) to go back to the classifier's settings.
+  #preprocessing: {} for switching off the classifier's shared preprocessing settings.
+
   preprocessing:
     cap_quantiles: null
     log1p_columns: ["days_since_previous_purchase", "prior_purchase_count", "prior_mean_gap_days",
@@ -236,13 +237,13 @@ regression:
                     "purchase_count_365d", "gap_ratio"]
   log_target: false
   # Second floor next to the mean spend: "the next 90 days spend a quarter of the last 365 days", spend_365d / 4.
-  # A model that does not beat this one line is not worth its complexity (the report says whether it does).
+  # A model that does not beat this one line is not worth its complexity
   rule: {column: "spend_365d", divisor: 4}
   metrics: ["rmse", "mae", "r2"]   # all but r2 in EUR
   selection_metric: "rmse"              
   model:
-    type: "linear_regression"           # dummy | linear_regression | ridge | elastic_net | decision_tree | knn | random_forest | adaboost | gradient_boosting | hist_gradient_boosting | xgboost
-    params: {}
+    type: "adaboost"                    # dummy | linear_regression | ridge | elastic_net | decision_tree | knn | random_forest | adaboost | gradient_boosting | hist_gradient_boosting | xgboost
+    params: {max_depth: 3, n_estimators: 100, learning_rate: 0.5, random_state: 42}
     # ridge:                  {alpha: 1.0}
     # elastic_net:            {alpha: 0.1, l1_ratio: 0.5, max_iter: 5000}
     # decision_tree:          {random_state: 42}
