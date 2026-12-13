@@ -225,7 +225,76 @@ tuning:
       model__depth: {type: int, low: 3, high: 8}
       model__l2_leaf_reg: {type: float, low: 1.0, high: 30.0, log: true}
 
+regression:                                          
+  preprocessing: {}
+  log_target: true
+  metrics: ["rmse", "mae", "r2", "median_ae", "rmse_log"]   #
+  selection_metric: "rmse"              
+  model:
+    type: "random_forest"               # dummy | ridge | elastic_net | decision_tree | random_forest | extra_trees | gradient_boosting | hist_gradient_boosting | xgboost
+    params: {n_estimators: 200, random_state: 42, n_jobs: -1}
+    # ridge:                  {alpha: 1.0}
+    # elastic_net:            {alpha: 0.1, l1_ratio: 0.5, max_iter: 5000}
+    # decision_tree:          {random_state: 42}
+    # random_forest:          {n_estimators: 200, random_state: 42, n_jobs: -1}
+    # extra_trees:            {n_estimators: 200, random_state: 42, n_jobs: -1}
+    # gradient_boosting:      {random_state: 42}
+    # hist_gradient_boosting: {random_state: 42}
+    # xgboost:                {n_estimators: 300, learning_rate: 0.05, max_depth: 4, random_state: 42, n_jobs: -1}
+    # dummy:                  {strategy: "median"}      
+  feature_selection:
+    enabled: false
+    method: "vote"
+    min_votes: 2
+    random_state: 42
+    lasso_alpha: 0.01
+  tuning:
+    enabled: true
+    n_trials: 50
+    n_splits: 3
+    random_state: 42
+    search_spaces:
+      ridge:
+        model__alpha: {type: float, low: 0.01, high: 1000.0, log: true}
+      elastic_net:
+        model__alpha: {type: float, low: 0.0001, high: 10.0, log: true}
+        model__l1_ratio: {type: float, low: 0.05, high: 1.0}
+      decision_tree:
+        model__max_depth: {type: int, low: 1, high: 20}
+        model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+      random_forest:
+        model__max_depth: {type: int, low: 2, high: 30}
+        model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+        model__max_features: {type: categorical, choices: ["sqrt", 0.5, 1.0]}
+      extra_trees:
+        model__max_depth: {type: int, low: 2, high: 30}
+        model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+        model__max_features: {type: categorical, choices: ["sqrt", 0.5, 1.0]}
+      gradient_boosting:
+        model__n_estimators: {type: int, low: 25, high: 500, log: true}
+        model__learning_rate: {type: float, low: 0.01, high: 0.5, log: true}
+        model__max_depth: {type: int, low: 1, high: 6}
+        model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
+        model__subsample: {type: float, low: 0.5, high: 1.0}
+      hist_gradient_boosting:
+        model__max_iter: {type: int, low: 25, high: 500, log: true}
+        model__learning_rate: {type: float, low: 0.01, high: 0.5, log: true}
+        model__max_leaf_nodes: {type: int, low: 2, high: 63, log: true}
+        model__min_samples_leaf: {type: int, low: 5, high: 200, log: true}
+        model__l2_regularization: {type: float, low: 0.000001, high: 10.0, log: true}
+      xgboost:
+        model__n_estimators: {type: int, low: 50, high: 600, log: true}
+        model__learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+        model__max_depth: {type: int, low: 1, high: 8}
+        model__min_child_weight: {type: float, low: 1.0, high: 50.0, log: true}
+        model__subsample: {type: float, low: 0.5, high: 1.0}
+        model__colsample_bytree: {type: float, low: 0.5, high: 1.0}
+        model__reg_lambda: {type: float, low: 0.01, high: 10.0, log: true}
+        model__reg_alpha: {type: float, low: 0.001, high: 10.0, log: true}
+
 output:
+  regression_scoreboard: "results/runs_regression.csv"
+  regression_results_dir: "results/regression"
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   model_path: "models/model.joblib"                 # the final fitted pipeline, used by predict.py (overwritten each run)
   submission_path: "submissions/submission.csv"   # ID, repeat_purchase_90d (sample_submission.csv format)

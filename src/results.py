@@ -67,3 +67,39 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
         f.write(header + report_text)
 
     return path
+
+
+def save_regression_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
+    os.makedirs(results_dir, exist_ok=True)
+    path = os.path.join(results_dir, f"run_{run}.txt")
+
+    regression = config["regression"]
+    cv = config["cv"]
+    tuning = regression.get("tuning") or {}
+    tuning_line = (f"Optuna, {tuning['n_trials']} trials x {tuning['n_splits']} time-based folds, nested CV  "
+                   f"random_state={tuning['random_state']}" if tuning.get("enabled") else "off")
+    selection = regression.get("feature_selection") or {}
+    selection_line = (f"{selection.get('method', 'vote')}, min_votes={selection.get('min_votes', 2)}"
+                      if selection.get("enabled") else "off")
+    preprocessing = {**config["preprocessing"], **(regression.get("preprocessing") or {})}
+    target = "log1p(spend_next_90d), predictions turned back with expm1" if regression.get("log_target") \
+        else "spend_next_90d (EUR)"
+    header = (
+        f"Run: {run}  (regression)\n"
+        f"Data: {config['data']['train_path']}  returners with a known spend  target={target}\n"
+        f"Model: {model_label(regression['model'])}  params={model_params_text(regression['model'])}\n"
+        f"Preprocessing: scaler={preprocessing['scaler']}  encoder={preprocessing.get('encoder')}  "
+        f"numeric imputer={preprocessing.get('imputation', {}).get('numeric_strategy', 'median')}  "
+        f"anomaly={preprocessing.get('anomaly', {}).get('method', 'none')}\n"
+        f"CV: {cv['n_splits']} time-based folds  initial_train_fraction={cv['initial_train_fraction']}  "
+        f"label gap={cv['label_horizon_days']} days  gap rows as history={cv.get('gap_rows_as_history', True)}\n"
+        f"Metrics: {regression['metrics']}  selection metric: {regression['selection_metric']} (lower is better)\n"
+        f"Feature selection: {selection_line}\n"
+        f"Tuning: {tuning_line}\n"
+        + "=" * 60 + "\n\n"
+    )
+
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(header + report_text)
+
+    return path

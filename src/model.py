@@ -3,22 +3,23 @@ ProbeSelector) -> classifier."""
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, ClassifierMixin
-from sklearn.dummy import DummyClassifier
+from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import (
-    AdaBoostClassifier, BaggingClassifier, ExtraTreesClassifier, GradientBoostingClassifier, GradientBoostingRegressor,
-    HistGradientBoostingClassifier, RandomForestClassifier, RandomForestRegressor, VotingClassifier,
+    AdaBoostClassifier, BaggingClassifier, ExtraTreesClassifier, ExtraTreesRegressor, GradientBoostingClassifier,
+    GradientBoostingRegressor, HistGradientBoostingClassifier, HistGradientBoostingRegressor, RandomForestClassifier,
+    RandomForestRegressor, VotingClassifier,
 )
 from sklearn.feature_selection import (
     RFECV, SelectFdr, SelectFromModel, SelectorMixin, f_classif, f_regression, mutual_info_classif,
     mutual_info_regression,
 )
-from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression
+from sklearn.linear_model import ElasticNet, Lasso, LinearRegression, LogisticRegression, Ridge
 from sklearn.metrics import roc_auc_score
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.random_projection import GaussianRandomProjection
-from sklearn.tree import DecisionTreeClassifier
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from src.preprocessing import build_preprocessor
 
@@ -356,6 +357,22 @@ class CatBoostModel(ClassifierMixin, BaseEstimator):
         return self.classes_[(self.predict_proba(X)[:, 1] >= 0.5).astype(int)]
 
 
+def _xgboost_regressor(**params):
+    from xgboost import XGBRegressor        # imported here so the other models run without xgboost installed
+    return XGBRegressor(**params)
+
+REGRESSORS = {
+    "dummy": DummyRegressor,
+    "ridge": Ridge,
+    "elastic_net": ElasticNet,
+    "decision_tree": DecisionTreeRegressor,
+    "random_forest": RandomForestRegressor,
+    "extra_trees": ExtraTreesRegressor,
+    "gradient_boosting": GradientBoostingRegressor,
+    "hist_gradient_boosting": HistGradientBoostingRegressor,
+    "xgboost": _xgboost_regressor,
+}
+
 MODELS = {
     "dummy": DummyClassifier,
     "logistic_regression": LogisticRegression,
@@ -373,13 +390,18 @@ MODELS = {
 }
 
 
-def build_model(model_config):
-    """Unfitted classifier from the "model" section of config.yaml (type + params).
+def build_model(model_config, task="classification"):
+    """Unfitted classifier from the "model" section of config.yaml (type + params). With
+    task="regression": the regressor of that type (REGRESSORS) from the "regression.model" section.
     type "voting": soft-voting ensemble (class on ensembles) of model_config["members"], each
     {name, type, params} built by this same function; it averages the members' predicted
     probabilities (weighted by model_config["weights"], equal if missing), and the decision
     threshold is then applied to that average, as for any model."""
     model_type = model_config["type"]
+    if task == "regression":
+        if model_type not in REGRESSORS:
+            raise ValueError(f"Unknown regression model type: {model_type}. Options: {list(REGRESSORS)}")
+        return REGRESSORS[model_type](**(model_config.get("params") or {}))
     if model_type == "voting":
         members = model_config.get("members") or []
         if len(members) < 2:
@@ -471,7 +493,7 @@ def build_pipeline(preprocessing_config, model_config, selection_config=None, me
                              "measures ROC AUC): use 'vote' or 'multi_vote' for the regression, or turn selection off")
         steps.append(("select", build_selector(selection_config, task=task,
                                                 categorical_features=preprocessing_config["categorical_features"])))
-    steps.append(("model", build_model(model_config)))
+    steps.append(("model", build_model(model_config, task)))
     return Pipeline(steps, memory=memory)
 
 
