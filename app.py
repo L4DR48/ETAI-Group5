@@ -15,8 +15,10 @@ import plotly.graph_objects as go
 import streamlit as st
 import yaml
 
-from src.client import (ACTIONS, NOT_RECORDED, category_levels, category_name, category_number, compare_to_train,
-                        customer_purchases, explain_purchase, load_artifacts, predict_batch, predict_one)
+from src.client import (ACTIONS, EDITABLE_HISTORY, NOT_RECORDED, calibration_table, campaign, campaign_list,
+                        category_levels, category_name, category_number, check_history, compare_to_train,
+                        customer_purchases, explain_purchase, history_values, load_artifacts, predict_batch,
+                        predict_one, relative_position)
 from src.data import CATEGORICALS
 
 st.set_page_config(page_title="Repeat purchase predictor", layout="wide")
@@ -134,9 +136,9 @@ def category_select(col, levels, container):
 
 
 def purchase_from_form(customer_id):
-    """The purchase typed in the form. If it is still the loaded example (same customer and date), the
-    example's other columns come with it, including its history; otherwise the history is rebuilt
-    from train.csv."""
+    """The purchase typed in the form, and whether it is still the loaded example (same customer and
+    date): then the example's other columns come with it, including its own history columns, as in
+    predict.py; otherwise the history is rebuilt from train.csv."""
     form = {"customer_id": customer_id, "purchase_date": st.session_state["f_date"].isoformat(),
             "Total a Pagar": st.session_state["f_total"], "Total Desc_ Linha": st.session_state["f_discount"],
             **{col: (np.nan if st.session_state[f"f_{col}"] == MISSING else st.session_state[f"f_{col}"])
@@ -144,8 +146,52 @@ def purchase_from_form(customer_id):
     example = st.session_state.get("example_row")
     if example and example["customer_id"] == customer_id and \
             pd.Timestamp(example["purchase_date"]).date() == st.session_state["f_date"]:
-        return example | form, "History columns taken from the test.csv row"
-    return form, "History rebuilt from the customer's train.csv purchases before this date"
+        return example | form, True
+    return form, False
+
+
+def reset_history():
+    """Button "Reset to train.csv values": the editable history back to the computed values."""
+    for col, value in st.session_state["history_base"].items():
+        st.session_state[f"h_{col}"] = value
+
+
+def history_edits():
+    """The editable history values that differ from the computed ones (an empty dict: nothing edited)."""
+    edits = {}
+    for col, base in st.session_state["history_base"].items():
+        value = st.session_state.get(f"h_{col}")
+        same = (value is None and base is None) or (value is not None and base is not None and abs(value - base) < 1e-9)
+        if not same:
+            edits[col] = value
+    return edits
+
+
+def history_editor(purchase, from_record):
+    """The main history columns, filled with what the model would use (train.csv, or the purchase record of
+    a loaded example; for a new customer, the values of a first purchase), and editable. Refilled when the
+    customer, the date or the example change."""
+    key = (purchase["customer_id"], purchase["purchase_date"], purchase.get("ID") if from_record else None)
+    if st.session_state.get("history_key") != key:
+        values = history_values(purchase, artifacts)
+        st.session_state["history_base"] = {col: values[col] for col in EDITABLE_HISTORY}
+        st.session_state["history_key"] = key
+        reset_history()
+    st.markdown("**Customer history**")
+    columns = st.columns(2)
+    for i, (col, label) in enumerate(EDITABLE_HISTORY.items()):
+        whole = col in ("purchase_count_365d", "prior_purchase_count", "days_since_previous_purchase")
+        columns[i % 2].number_input(label, key=f"h_{col}", step=1.0 if whole else (0.01 if col == "past_repeat_rate" else 10.0),
+                                    format="%.0f" if whole else ("%.2f" if col == "past_repeat_rate" else "%.2f"),
+                                    placeholder="none (no earlier purchase)")
+    edits = history_edits()
+    source = ("History: edited" if edits else
+              "History: from the purchase record" if from_record else "History: from train.csv")
+    st.caption(f"{source}. The other history columns (30/90/180-day windows, gaps, min/max/spread of the "
+               "values) stay as computed; total spend moves with the 365-day spend and the mean purchase value "
+               "is recomputed.")
+    st.button("Reset to train.csv values", on_click=reset_history, key="reset_history", disabled=not edits)
+    return edits, source
 
 
 def new_purchase_page():
@@ -171,26 +217,33 @@ def new_purchase_page():
         with st.container(border=True):
             kind = st.radio("Customer", ["Returning", "New"], horizontal=True, key="customer_kind",
                             format_func=lambda k: f"{k} customer")
-            with st.form("purchase"):
-                if kind == "Returning":
-                    customer_id = st.selectbox("Customer ID", customer_ids, key="f_customer",
-                                               help="Type to search the customers of train.csv")
-                else:
-                    customer_id = new_id
-                    st.markdown(f"Customer ID: **{new_id}** (not in train.csv)")
-                st.date_input("Purchase date", key="f_date")
-                st.number_input("Total a Pagar (EUR)", min_value=0.0, step=10.0, key="f_total")
-                for col in FORM_CATEGORICALS:
+            if kind == "Returning":
+                customer_id = st.selectbox("Customer ID", customer_ids, key="f_customer",
+                                           help="Type to search the customers of train.csv")
+            else:
+                customer_id = new_id
+                st.markdown(f"Customer ID: **{new_id}** (not in train.csv)")
+            st.date_input("Purchase date", key="f_date")
+            st.number_input("Total a Pagar (EUR)", min_value=0.0, step=10.0, key="f_total")
+            for col in FORM_CATEGORICALS:
+                category_select(col, levels, st)
+            with st.expander("More fields"):
+                st.number_input("Total Desc_ Linha (EUR)", min_value=0.0, step=1.0, key="f_discount")
+                for col in MORE_CATEGORICALS:
                     category_select(col, levels, st)
-                with st.expander("More fields"):
-                    st.number_input("Total Desc_ Linha (EUR)", min_value=0.0, step=1.0, key="f_discount")
-                    for col in MORE_CATEGORICALS:
-                        category_select(col, levels, st)
-                submitted = st.form_submit_button("Predict", type="primary", width="stretch")
+        purchase, from_record = purchase_from_form(customer_id)
+        with st.container(border=True):
+            edits, source = history_editor(purchase, from_record)
+        submitted = st.button("Predict", type="primary", width="stretch", key="predict")
         if submitted:
-            purchase, source = purchase_from_form(customer_id)
-            result = predict_one(purchase, artifacts)
-            st.session_state["result"] = result | {"source": source, "explanation": explain_purchase(result["row"], artifacts)}
+            problems = check_history(history_values(purchase, artifacts, edits)) if edits else []
+            if problems:
+                st.session_state["result"] = None
+                st.warning("Not predicted: the history doesn't fit together.\n\n" + "\n".join(f"- {p}" for p in problems))
+            else:
+                result = predict_one(purchase, artifacts, edits)
+                st.session_state["result"] = result | {
+                    "source": source, "explanation": explain_purchase(result["row"], artifacts, edits=edits)}
 
     result = st.session_state.get("result")
     with right:
@@ -205,6 +258,9 @@ def show_result(result):
     probability, threshold = result["probability"], result["threshold"]
     metrics = st.columns(3)
     metrics[0].metric("Probability", f"{probability:.0%}")
+    if artifacts["oof"] is not None:                     # position among honest (out-of-fold) probabilities
+        metrics[0].caption(f"More likely to return than {relative_position(probability, artifacts['oof']):.0f}% "
+                           "of customers")
     metrics[1].metric("Decision", "Will return" if result["decision"] else "Won't return")
     metrics[2].metric("Expected spend", "Not yet" if result["spend"] is None else f"{result['spend']:,.0f} EUR",
                       help="Spend in the next 90 days if the customer returns. Not yet: the spend model is not available yet.")
@@ -265,7 +321,7 @@ def show_tabs(result):
         models = ["Repeat model"] + (["Spend model"] if artifacts["regression"] else [])
         which = st.radio("Model", models, horizontal=True) if len(models) > 1 else models[0]
         explanation = (result["explanation"] if which == "Repeat model"
-                       else explain_purchase(row, artifacts, model="spend"))
+                       else explain_purchase(row, artifacts, model="spend", edits=result["edits"]))
         if explanation is None:
             st.info("Explanations will appear here once src/explain.py is in place.")
         else:
@@ -345,6 +401,9 @@ def batch_page():
         st.error(f"The file needs these columns: {', '.join(missing)}.")
         return
     predictions = predict_batch(new, artifacts)
+    predictions.insert(1, "customer_id", new["customer_id"].to_numpy())     # same order as the file
+    if artifacts["oof"] is not None:
+        predictions.insert(3, "percentile", relative_position(predictions["probability"].to_numpy(), artifacts["oof"]).round(1))
     has_spend = artifacts["regression"] is not None
     if not has_spend:                                   # no spend model yet: drop the empty spend columns
         predictions = predictions.drop(columns=["spend", "expected_value", "segment"])
@@ -362,6 +421,36 @@ def batch_page():
     st.dataframe(predictions, hide_index=True, width="stretch")
     st.download_button("Download the predictions (CSV)", predictions.to_csv(index=False), "predictions.csv",
                        "text/csv", type="primary")
+    campaign_planner(predictions, has_spend)
+
+
+def campaign_planner(predictions, has_spend):
+    """Who to contact: the X% of the file with the lowest probability of returning, and how many of them
+    would probably not return, from what the same rule gave on the out-of-fold predictions."""
+    st.subheader("Campaign planner")
+    oof = artifacts["oof"]
+    if oof is None:
+        st.info("Run python scripts/make_oof.py first: the planner needs the out-of-fold predictions.")
+        return
+    share = st.slider("Customers to contact (%)", min_value=1, max_value=100, value=20, key="contact_share")
+    selected, not_returned, expected = campaign(predictions, oof, share / 100)
+    cols = st.columns(3)
+    cols[0].metric("Selected", f"{len(selected):,} of {len(predictions):,}",
+                   help="The purchases with the lowest probability of returning")
+    cols[1].metric("Did not return (validation)", f"{not_returned:.0%}",
+                   help=f"Among the {share}% of the out-of-fold predictions with the lowest probability")
+    if has_spend:
+        cols[2].metric("Spend at risk", f"{selected['spend'].sum():,.0f} EUR",
+                       help="Predicted spend of these customers in the next 90 days if they return (spend model)")
+    else:
+        cols[2].caption("Spend at risk: available once the spend model is added.")
+    st.markdown(f"About **{expected:,.0f}** of these {len(selected):,} customers would probably not return.")
+    st.caption(f"In validation, {not_returned:.0%} of the {share}% lowest-probability purchases did not come back; "
+               "the estimate applies that share to the selected customers. It does not add up the probabilities, "
+               "because they are not calibrated frequencies (see About the model). No incentive cost or return "
+               "on investment: there is no data on how customers react to an incentive.")
+    st.download_button("Download the selected customers (CSV)", campaign_list(selected).to_csv(index=False),
+                       f"campaign_{share}pct.csv", "text/csv", key="download_campaign")
 
 
 # --- Page: about the model ------------------------------------------------------------------------
@@ -385,6 +474,33 @@ def about_page():
         metrics = artifacts["regression"]["metrics"]
         st.markdown(f"**Spend model:** MAE {metrics.get('MAE', np.nan):,.0f} EUR, RMSE {metrics.get('RMSE', np.nan):,.0f} EUR.")
 
+    st.subheader("Calibration")
+    oof = artifacts["oof"]
+    if oof is None:
+        st.info("Run python scripts/make_oof.py to see the calibration chart (out-of-fold predictions).")
+    else:
+        table = calibration_table(oof, bins=10)
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="perfect calibration",
+                                 line=dict(color=GREY, dash="dash")))
+        fig.add_trace(go.Scatter(x=table["mean_probability"], y=table["returned"], mode="markers+lines+text",
+                                 name="model (out of fold)", text=[f"n={n}" for n in table["rows"]],
+                                 textposition="top left", textfont=dict(size=10, color=GREY),
+                                 marker=dict(color=PRIMARY, size=9), line=dict(color=PRIMARY),
+                                 hovertemplate="predicted %{x:.0%}<br>returned %{y:.0%}<br>%{text}<extra></extra>"))
+        fig.update_xaxes(range=[0, 1], tickformat=".0%", title_text="mean predicted probability (10 groups of equal size)")
+        fig.update_yaxes(range=[0, 1.05], tickformat=".0%", title_text="share that really returned")
+        fig.update_layout(legend=dict(orientation="h", y=-0.25))
+        st.plotly_chart(plot_layout(fig, 420), width="stretch")
+        st.caption(f"Out-of-fold predictions ({len(oof):,} validation purchases of the {oof['fold'].nunique()} time folds; "
+                   "each fold's model never saw them), from scripts/make_oof.py. n = purchases per group. "
+                   "Out-of-fold predictions use the final hyperparameters, chosen on the full training data, "
+                   "so they may be slightly optimistic.")
+        st.markdown("The probability of a random forest ranks customers well, but it is not an exact frequency: "
+                    "points off the diagonal mean that, among purchases given a probability, a different share "
+                    "really returned. That is why the app also shows the relative position (\"more likely to "
+                    "return than X% of customers\"), which only depends on the ranking.")
+
     st.subheader("Features used")
     st.write(", ".join(f"`{f}`" for f in bundle["features"]))
 
@@ -394,6 +510,9 @@ def about_page():
         "still sees the old pattern.\n"
         "- **A purchase typed here only knows its history from train.csv.** Purchases after 15 Feb 2025 are not "
         "counted, so a customer who has been buying recently looks less active than they are.\n"
+        "- **The values computed from train.csv alone (which ends in Feb 2025) exaggerate the recency of later "
+        "purchases** (days since the last purchase, purchases and spend in the last 365 days). That is why the "
+        "customer history is editable on the New purchase page.\n"
         "- **First purchases are a small part of the training data** (603 of 6,469), so new customers are "
         "predicted less reliably. A customer missing from clientes.csv counts as having no island recorded.\n"
         "- **The form doesn't ask for the tax amounts,** so the tax rate of a typed purchase is filled with the "

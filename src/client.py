@@ -11,6 +11,7 @@ A purchase typed in the app has no history columns, so history_features rebuilds
 customer's train.csv purchases before its date. A row of test.csv already has them, and they are
 used as they are (that is what predict.py does).
 """
+import math
 import os
 import re
 
@@ -18,8 +19,8 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from src.cleaning import SPEND, TARGET, predictors
-from src.data import CATEGORICALS, _prepare_history, _window_history, past_repeat_features
+from src.cleaning import SPEND, TARGET, clean_transactions, predictors
+from src.data import CATEGORICALS, _prepare_history, _window_history, add_candidate_features, past_repeat_features
 from src.validation import prepare_raw, spend_targets
 
 WINDOWS = (30, 90, 180, 365)                           # the rolling windows of the history columns
@@ -28,6 +29,17 @@ HISTORY_COLUMNS = (["prior_purchase_count", "prior_total_spend", "prior_mean_pur
                     "days_since_previous_purchase", "customer_tenure_days", "prior_mean_gap_days",
                     "prior_std_gap_days"]
                    + [f"{kind}_{days}d" for days in WINDOWS for kind in ("purchase_count", "spend")])
+
+# The history columns the user may edit in the app (the main ones), with their labels. The others stay as
+# computed, except two that follow from these (apply_history_edits): prior_total_spend moves with
+# spend_365d and prior_mean_purchase_value = prior_total_spend / prior_purchase_count.
+EDITABLE_HISTORY = {
+    "days_since_previous_purchase": "Days since the last purchase",
+    "purchase_count_365d": "Purchases in the last 365 days",
+    "spend_365d": "Spend in the last 365 days (EUR)",
+    "prior_purchase_count": "Purchases before this one (all time)",
+    "past_repeat_rate": "Past repeat rate (0-1)",
+}
 
 # Short names of the anonymised categories, for the screens only: "Maybe Tomorrow Payment 7" is shown
 # as "Payment 7". The model still gets the original label (clean_transactions keeps only its number).
@@ -64,6 +76,10 @@ def load_artifacts(config):
         "horizon": config["cv"]["label_horizon_days"],
         "smoothing": config["preprocessing"].get("past_repeat_smoothing", 5),
     }
+    # Out-of-fold predictions (scripts/make_oof.py): honest probabilities for the relative position,
+    # the calibration chart and the campaign planner. None until the script has been run.
+    oof_path = client.get("oof_path", "models/oof_predictions.csv")
+    artifacts["oof"] = pd.read_csv(oof_path) if os.path.exists(oof_path) else None
     artifacts["cuts"] = {"probability": bundle["threshold"],
                          "spend": spend_cut(history, client.get("spend_cut", "median")) if regression else None}
     return artifacts
@@ -132,19 +148,37 @@ def complete_purchase(purchase, artifacts):
 
 # --- Predictions -------------------------------------------------------------------------------
 
-def model_inputs(new, history, customers, features, label_horizon_days=90, past_repeat_smoothing=5):
+def model_inputs(new, history, customers, features, label_horizon_days=90, past_repeat_smoothing=5, edits=None):
     """The model inputs of the rows of `new`, as in predict.py: cleaned against `history`
     (train.csv without its targets), past_repeat_rate learnt from train.csv's labels. Each row
-    only uses itself, train.csv and clientes.csv (cleaning never compares new rows with each other)."""
-    return predictors(new, is_train=False, history=history.drop(columns=[TARGET, SPEND], errors="ignore"),
-                      lookup=customers, features=features, labelled=history,
-                      label_horizon_days=label_horizon_days, past_repeat_smoothing=past_repeat_smoothing)
+    only uses itself, train.csv and clientes.csv (cleaning never compares new rows with each other).
+    `edits` (history values typed in the app) are applied after cleaning; without them this is exactly
+    predict.py's path."""
+    if not edits:
+        return predictors(new, is_train=False, history=history.drop(columns=[TARGET, SPEND], errors="ignore"),
+                          lookup=customers, features=features, labelled=history,
+                          label_horizon_days=label_horizon_days, past_repeat_smoothing=past_repeat_smoothing)
+    return engineered_rows(new, history, customers, label_horizon_days, past_repeat_smoothing, edits)[features]
 
 
-def predict_purchases(new, history, customers, bundle, label_horizon_days=90, past_repeat_smoothing=5):
+def engineered_rows(new, history, customers, label_horizon_days=90, past_repeat_smoothing=5, edits=None):
+    """The same two steps as predictors (clean_transactions, then add_candidate_features), with the edits
+    applied in between: after cleaning, because cleaning checks the history columns against train.csv
+    and would put back the train.csv values; before the engineered features, so gap_ratio follows the
+    edited recency. All columns, indexed by ID."""
+    cleaned = clean_transactions(new, history=history.drop(columns=[TARGET, SPEND], errors="ignore"), is_train=False)
+    cleaned = apply_history_edits(cleaned, edits or {})
+    engineered = add_candidate_features(cleaned, customers, labelled=history, label_horizon_days=label_horizon_days,
+                                        past_repeat_smoothing=past_repeat_smoothing)
+    if edits and "past_repeat_rate" in edits:          # learnt from the labels; an edit replaces it
+        engineered["past_repeat_rate"] = float(edits["past_repeat_rate"])
+    return engineered.set_index("ID")
+
+
+def predict_purchases(new, history, customers, bundle, label_horizon_days=90, past_repeat_smoothing=5, edits=None):
     """ID, probability and decision (0/1) for every row of `new`, in the same order: what predict.py
     writes. `history`: train.csv (with its labels); `bundle`: what main.py saved."""
-    X = model_inputs(new, history, customers, bundle["features"], label_horizon_days, past_repeat_smoothing)
+    X = model_inputs(new, history, customers, bundle["features"], label_horizon_days, past_repeat_smoothing, edits)
     probability = bundle["pipeline"].predict_proba(X)[:, 1]
     result = pd.DataFrame({"ID": X.index, "probability": probability,
                            TARGET: (probability >= bundle["threshold"]).astype(int)})
@@ -153,14 +187,14 @@ def predict_purchases(new, history, customers, bundle, label_horizon_days=90, pa
     return result
 
 
-def predict_spend(new, artifacts):
+def predict_spend(new, artifacts, edits=None):
     """Expected spend in the next 90 days if the customer returns (regression model), or None when
     there is no regression model yet. bundle["log_target"]: the model predicts log1p(spend)."""
     regression = artifacts["regression"]
     if regression is None:
         return None
     X = model_inputs(new, artifacts["history"], artifacts["customers"], regression["features"],
-                     artifacts["horizon"], artifacts["smoothing"])
+                     artifacts["horizon"], artifacts["smoothing"], edits)
     spend = regression["pipeline"].predict(X)
     spend = np.expm1(spend) if regression.get("log_target") else spend
     return np.clip(spend, 0, None)                         # a spend is never negative
@@ -174,13 +208,13 @@ def segment(probability, spend, cuts):
     return SEGMENTS[(probability >= cuts["probability"], spend >= cuts["spend"])]
 
 
-def _predict_rows(new, artifacts):
+def _predict_rows(new, artifacts, edits=None):
     """The result table for `new` (complete test.csv-like rows): every row predicted from itself,
     train.csv and clientes.csv only."""
     bundle = artifacts["bundle"]
     result = predict_purchases(new, artifacts["history"], artifacts["customers"], bundle,
-                               artifacts["horizon"], artifacts["smoothing"])
-    spend = predict_spend(new, artifacts)
+                               artifacts["horizon"], artifacts["smoothing"], edits)
+    spend = predict_spend(new, artifacts, edits)
     result["decision"] = result.pop(TARGET).astype(bool)
     result["spend"] = spend if spend is not None else np.nan
     result["expected_value"] = result["probability"] * result["spend"]
@@ -189,26 +223,148 @@ def _predict_rows(new, artifacts):
     return result
 
 
-def predict_one(purchase, artifacts):
+def predict_one(purchase, artifacts, edits=None):
     """Probability, decision, spend and segment of one purchase (a dict with the test.csv columns
     it knows; at least customer_id and purchase_date). The spend is returned even when the decision
-    is "won't return": it is the spend IF they return."""
+    is "won't return": it is the spend IF they return. `edits`: history values typed in the app
+    (EDITABLE_HISTORY); checked with check_history first, a ValueError if they don't fit together."""
     row = complete_purchase(purchase, artifacts)
     new = pd.DataFrame([row])
-    result = _predict_rows(new, artifacts).iloc[0]
+    edits = {col: value for col, value in (edits or {}).items() if col in EDITABLE_HISTORY}
+    values = history_values(row, artifacts, edits)
+    if edits:
+        problems = check_history(values)
+        if problems:
+            raise ValueError("The history doesn't fit together: " + "; ".join(problems))
+    result = _predict_rows(new, artifacts, edits).iloc[0]
     spend = None if artifacts["regression"] is None else float(result["spend"])
     past = past_repeat_features(new, artifacts["history"], artifacts["horizon"], artifacts["smoothing"]).iloc[0]
     return {
         "probability": float(result["probability"]), "decision": bool(result["decision"]),
         "threshold": artifacts["bundle"]["threshold"], "spend": spend,
         "expected_value": None if spend is None else float(result["expected_value"]),
-        "segment": result["segment"], "is_new_customer": row["prior_purchase_count"] == 0,
-        "history_summary": {"purchases": int(row["prior_purchase_count"]),
+        "segment": result["segment"], "is_new_customer": not values["prior_purchase_count"],
+        "history_summary": {"purchases": int(values["prior_purchase_count"] or 0),
                             "last_purchase": last_purchase(row["customer_id"], row["purchase_date"], artifacts["history"]),
-                            "spend_365d": row["spend_365d"], "past_repeat_rate": float(past["past_repeat_rate"]),
+                            "spend_365d": values["spend_365d"], "past_repeat_rate": float(values["past_repeat_rate"]),
                             "labels_known": int(past["past_labels_known"])},
-        "row": row,
+        "edits": edits, "row": row,
     }
+
+
+# --- Editable history ----------------------------------------------------------------------------
+
+def history_values(purchase, artifacts, edits=None):
+    """The history the model sees for this purchase (after cleaning, after `edits`): every history
+    column plus past_repeat_rate. Without edits these are the values the app shows to start with."""
+    row = complete_purchase(purchase, artifacts)
+    engineered = engineered_rows(pd.DataFrame([row]), artifacts["history"], artifacts["customers"],
+                                 artifacts["horizon"], artifacts["smoothing"], edits).iloc[0]
+    return {col: (None if pd.isna(engineered[col]) else float(engineered[col]))
+            for col in HISTORY_COLUMNS + ["past_repeat_rate"]}
+
+
+def apply_history_edits(cleaned, edits):
+    """Put the edited history values into cleaned rows, and recompute the columns that follow from them:
+      prior_total_spend moves by the same amount as spend_365d (last year's purchases are part of the total);
+      prior_mean_purchase_value = prior_total_spend / prior_purchase_count (as cleaning does, notebook 01, 3.2);
+      customer_tenure_days is at least the days since the last purchase (the first one can't be later);
+      no earlier purchase: total spend 0 and tenure 0, as for a first purchase in train.csv.
+    The other history columns (30/90/180-day windows, min/max/std of the values, gaps) stay as computed.
+    past_repeat_rate is not a cleaned column: engineered_rows sets it afterwards."""
+    out = cleaned.copy()
+    if "spend_365d" in edits:
+        old = out["spend_365d"]
+        new = float(edits["spend_365d"])
+        out["prior_total_spend"] = (out["prior_total_spend"] + (new - old).where(old.notna(), 0)).clip(lower=new)
+    for col, value in edits.items():
+        if col in out.columns:
+            out[col] = np.nan if value is None else float(value)
+    count = out["prior_purchase_count"]
+    out.loc[count.eq(0), ["prior_total_spend", "customer_tenure_days"]] = 0
+    out["prior_mean_purchase_value"] = (out["prior_total_spend"] / count).where(count.gt(0))
+    out["customer_tenure_days"] = np.fmax(out["customer_tenure_days"], out["days_since_previous_purchase"])
+    return out
+
+
+def check_history(values):
+    """What doesn't fit together in a history (values from history_values), as sentences; [] if fine.
+    Shorter windows <= 365 days <= all time (purchases and spend), recency >= 0, rate in [0, 1],
+    whole purchase counts, and the recency agrees with the 365-day count and with having any purchase."""
+    problems = []
+    def number(col):
+        return values.get(col)
+    for kind, total, label in [("purchase_count", "prior_purchase_count", "purchases"),
+                               ("spend", "prior_total_spend", "spend")]:
+        chain = [(f"{days} days", number(f"{kind}_{days}d")) for days in WINDOWS] + [("all time", number(total))]
+        known = [(name, v) for name, v in chain if v is not None]
+        for (short, a), (long, b) in zip(known, known[1:]):
+            if a > b + 0.01:
+                problems.append(f"{label} in the last {short} ({a:,.0f}) is more than in the last {long} ({b:,.0f})"
+                                .replace("the last all time", "all time"))
+    for col in ["prior_purchase_count", "purchase_count_365d", "spend_365d"]:
+        if number(col) is not None and number(col) < 0:
+            problems.append(f"{EDITABLE_HISTORY[col].lower()} can't be negative")
+    for col in ["prior_purchase_count", "purchase_count_365d"]:
+        if number(col) is not None and number(col) != round(number(col)):
+            problems.append(f"{EDITABLE_HISTORY[col].lower()} must be a whole number")
+    days, count, count_365 = (number("days_since_previous_purchase"), number("prior_purchase_count"),
+                              number("purchase_count_365d"))
+    if days is not None and days < 0:
+        problems.append("days since the last purchase can't be negative")
+    if count == 0 and days is not None:
+        problems.append("a customer with no earlier purchase has no days since the last purchase (leave it empty)")
+    if count and count > 0 and days is None:
+        problems.append("days since the last purchase is needed when there are earlier purchases")
+    if days is not None and days >= 0 and count_365 is not None:
+        if days <= 365 and count_365 == 0:
+            problems.append(f"the last purchase was {days:.0f} days ago, so there is at least 1 purchase in the last 365 days")
+        if days > 365 and count_365 > 0:
+            problems.append(f"the last purchase was {days:.0f} days ago, so there are no purchases in the last 365 days")
+    rate = number("past_repeat_rate")
+    if rate is not None and not 0 <= rate <= 1:
+        problems.append("the past repeat rate must be between 0 and 1")
+    return problems
+
+
+# --- Out-of-fold predictions: relative position, calibration, campaign -------------------------------
+
+def relative_position(probability, oof):
+    """Percentage of the out-of-fold probabilities (scripts/make_oof.py) below `probability`: "more likely
+    to return than X% of customers". Never the model's predictions on train.csv: it has seen those rows,
+    so they are over-confident."""
+    sorted_oof = np.sort(oof["probability"].to_numpy())
+    return 100 * np.searchsorted(sorted_oof, probability, side="left") / len(sorted_oof)
+
+
+def calibration_table(oof, bins=10):
+    """Reliability diagram data: the out-of-fold rows in `bins` groups of equal size (quantiles of the
+    probability); per group the mean probability, the share that really returned and the number of rows."""
+    group = pd.qcut(oof["probability"], bins, duplicates="drop")
+    return (oof.groupby(group, observed=True)
+               .agg(mean_probability=("probability", "mean"), returned=("label", "mean"), rows=("label", "size"))
+               .reset_index(drop=True))
+
+
+def lowest_share(table, share):
+    """The `share` (0-1] of the rows of `table` with the LOWEST probability (at least 1 row)."""
+    n = max(1, math.ceil(share * len(table)))
+    return table.sort_values("probability", kind="stable").head(n)
+
+
+def campaign(predictions, oof, share):
+    """Campaign planner: the `share` of the purchases with the lowest probability of returning, and what
+    the same rule gave out of fold: the share of those rows that really did not return. The expected
+    number of non-returns is that share times the customers selected (not the sum of 1 - probability:
+    the probabilities are not calibrated frequencies)."""
+    selected = lowest_share(predictions, share)
+    not_returned = 1 - lowest_share(oof, share)["label"].mean()
+    return selected, float(not_returned), float(not_returned * len(selected))
+
+
+def campaign_list(selected):
+    """The download of the campaign planner: purchase ID, customer, probability and percentile."""
+    return selected[[col for col in ["ID", "customer_id", "probability", "percentile"] if col in selected]]
 
 
 def predict_batch(df, artifacts, one_by_one=False):
@@ -274,7 +430,7 @@ def category_levels(history):
 
 # --- Explanations (src/explain.py, by Duarte) ---------------------------------------------------
 
-def explain_purchase(row, artifacts, model="repeat"):
+def explain_purchase(row, artifacts, model="repeat", edits=None):
     """SHAP contributions of this purchase, summed per original variable (the one-hot levels of a
     column together), with the original values. None until src/explain.py exists.
 
@@ -291,7 +447,7 @@ def explain_purchase(row, artifacts, model="repeat"):
         return None
     new = pd.DataFrame([row])
     X = model_inputs(new, artifacts["history"], artifacts["customers"], bundle["features"],
-                     artifacts["horizon"], artifacts["smoothing"])
+                     artifacts["horizon"], artifacts["smoothing"], edits)
     contributions = explain.shap_contributions(bundle["pipeline"], X)
     by_feature = contributions.groupby(lambda name: original_feature(name, bundle["features"])).sum()
     table = pd.DataFrame({"feature": by_feature.index, "contribution": by_feature.to_numpy(),
