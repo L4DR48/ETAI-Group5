@@ -69,6 +69,21 @@ def fold_table(folds, predictions, metrics, selection_metric):
     return pd.DataFrame(rows)
 
 
+def rule_predictions(X, y_train, column="spend_365d", divisor=4):
+    """The simple rule: a customer spends in the next 90 days about a quarter of what they spent in the last
+    365 days (`column` / `divisor`; 365 days = 4 blocks of about 90). No model, no fitting. Where the column
+    is missing the rule has no answer, so the mean spend of the training returners is used."""
+    prediction = pd.to_numeric(X[column], errors="coerce") / divisor
+    return prediction.fillna(y_train.mean()).clip(lower=0)
+
+
+def rule_scores(folds, metrics, selection_metric, column="spend_365d", divisor=4):
+    """fold_table of the rule on the same folds as the models (nothing to fit, so train is scored too)."""
+    predictions = [(rule_predictions(fold.X_train, fold.y_train, column, divisor),
+                    rule_predictions(fold.X_val, fold.y_train, column, divisor)) for fold in folds]
+    return fold_table(folds, predictions, metrics, selection_metric)
+
+
 def evaluate_folds(pipeline, folds, metrics, selection_metric, log_target=False):
     """Cross-validates `pipeline` on prepared folds. Returns (fold_scores, oof_prediction): the
     fold_table and the predicted spend (EUR) of every validation row (Series by ID)."""

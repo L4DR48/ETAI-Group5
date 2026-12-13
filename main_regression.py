@@ -16,7 +16,7 @@ import joblib
 from main import load_config, model_features
 from src.cleaning import predictors
 from src.data import load_data
-from src.evaluate_regression import (cv_report, errors_by_spend, evaluate_folds, to_model_scale,
+from src.evaluate_regression import (cv_report, errors_by_spend, evaluate_folds, rule_scores, to_model_scale,
                                      validation_targets)
 from src.model import (build_pipeline, describe_params, model_label, model_params_text, model_search_space,
                        selection_label, selection_search_space)
@@ -30,6 +30,14 @@ def describe_regression_folds(folds):
     return "\n".join(f"  fold {number}: train {len(fold.y_train):>5,} returners (mean spend {fold.y_train.mean():,.0f} EUR)"
                      f"   validation {len(fold.y_val):>5,} returners (mean spend {fold.y_val.mean():,.0f} EUR)"
                      for number, fold in enumerate(folds, start=1))
+
+
+def spend_log_cap(preprocessing):
+    """True when a money column (spend, purchase value or total) goes through log1p or the upper cap, False when
+    regression.preprocessing switched both off. Shown in the scoreboard so the runs can be told apart."""
+    logged = [c for c in preprocessing.get("log1p_columns", []) if any(k in c for k in ("spend", "value", "Total"))]
+    capped = preprocessing.get("cap_columns") or [] if preprocessing.get("cap_quantiles") else []
+    return bool(logged or capped)
 
 
 def main():
@@ -84,6 +92,13 @@ def main():
     floor_scores, _ = evaluate_folds(floor_pipeline, folds, metrics, selection_metric, log_target=False)
     floor = floor_scores["validation"].mean()
 
+    # Second floor: the rule "next 90 days = spend_365d / 4" (regression.rule), same folds
+    rule_config = regression.get("rule") or {"column": "spend_365d", "divisor": 4}
+    rule_name = f"{rule_config['column']} / {rule_config['divisor']}"
+    rule_table = rule_scores(folds, metrics, selection_metric, rule_config["column"], rule_config["divisor"])
+    rule = rule_table["validation"].mean()
+    print(f"\nNo-model floors: mean spend {selection_metric} {floor:,.1f}   |   rule {rule_name} {selection_metric} {rule:,.1f}")
+
     fold_scores, oof = evaluate_folds(pipeline, folds, metrics, selection_metric, log_target)
     untuned = fold_scores["validation"].mean()
     print("\nDefault hyperparameters (config.yaml)")
@@ -91,7 +106,9 @@ def main():
           f"train-validation gap: {fold_scores['gap'].mean():+,.1f}   no-model floor: {floor:,.1f}")
     report += (f"Hyperparameters from config.yaml: {model_params_text(model_config)}\n\n"
                + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
-               + f"\n\nNo-model floor (the mean spend for everyone, same folds): {selection_metric} = {floor:,.3f}")
+               + f"\n\nNo-model floor (the mean spend for everyone, same folds): {selection_metric} = {floor:,.3f}"
+               + "\n\n" + cv_report(rule_table, metrics, selection_metric,
+                                    f"Second floor: the rule {rule_name} (no model)"))
     final_scores = fold_scores
 
     if tuning_enabled:
@@ -127,6 +144,12 @@ def main():
           f"mean ± std over the folds; EUR except r2)")
     for name in metrics:
         print(f"  {name:<12s} {final_scores[name].mean():>10,.3f} ± {final_scores[name].std(ddof=1):,.3f}")
+    mean_score = final_scores["validation"].mean()
+    verdict = (f"The model ({selection_metric} {mean_score:,.1f}) {'beats' if mean_score < rule else 'does NOT beat'} the rule "
+               f"{rule_name} ({selection_metric} {rule:,.1f}) and {'beats' if mean_score < floor else 'does NOT beat'} the "
+               f"mean-spend floor ({floor:,.1f}).")
+    print(f"\n{verdict}")
+    report += "\n\n" + verdict
     truth = validation_targets(folds, oof.index)
     report += ("\n\nValidation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):\n"
                + errors_by_spend(truth, oof).to_string(float_format=lambda v: f"{v:,.1f}"))
@@ -155,13 +178,15 @@ def main():
            "std": final_scores["validation"].std(ddof=1),
            "mae": final_scores["mae"].mean() if "mae" in final_scores else None,
            "r2": final_scores["r2"].mean() if "r2" in final_scores else None,
-           "untuned": untuned, "floor": floor,
+           "spend_log_cap": spend_log_cap(preprocessing),
+           "untuned": untuned, "floor": floor, "rule": rule,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
     output = config.get("output", {})
     runs = save_scores(output.get("regression_scoreboard", "results/runs_regression.csv"), row)
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
     board = (same.sort_values("mean")
-             [["run", "model", "tuned", "log_target", "feature_selection", "mean", "std", "mae", "r2", "untuned", "floor"]]
+             [["run", "model", "tuned", "log_target", "spend_log_cap", "feature_selection", "mean", "std", "mae", "r2",
+              "untuned", "floor", "rule"]]
              .rename(columns={"mean": selection_metric})
              .to_string(index=False, float_format=lambda v: f"{v:,.3f}"))
     print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
