@@ -230,3 +230,15 @@ output:
   model_path: "models/model.joblib"                 # the final fitted pipeline, used by predict.py (overwritten each run)
   submission_path: "submissions/submission.csv"   # ID, repeat_purchase_90d (sample_submission.csv format)
   scoreboard: "results/runs.csv"   # one row per run; delete it when the data, cleaning or folds change
+
+client:                                             # the client interface (streamlit run app.py; logic in src/client.py)
+  # The spend model, saved by the regression script: a joblib dict with "pipeline" (predicts the spend of
+  # a customer who returns), "features" (its input columns), optionally "log_target" (true: the pipeline
+  # predicts log1p(spend)) and "metrics" ({"MAE": ..., "RMSE": ...} from validation, shown in the app).
+  # Until it exists, the app shows the spend as "Not yet" and no segments.
+  regression_model_path: "models/regression.joblib"
+  # Two test.csv purchases for the "Try an example" buttons: high and low repeat probability
+  examples: {high: 10003117, low: 10006154}
+  # Spend that separates high from low in the segments: "median" (median spend of the customers who came
+  # back in train, after cleaning) or a number in EUR
+  spend_cut: "median"

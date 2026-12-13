@@ -15,23 +15,18 @@ import joblib
 import pandas as pd
 import yaml
 
-from src.cleaning import SPEND, TARGET, predictors
+from src.cleaning import TARGET
+from src.client import predict_purchases
 
 
 def predict(new, history, customers, bundle, label_horizon_days=90, past_repeat_smoothing=5) -> pd.DataFrame:
     """ID, probability and decision (0/1) for every row of `new`, in the same order.
     `history`: the training purchases (train.csv, with its labels); `bundle`: what main.py saved.
     Cleaning checks the new rows against `history` without its targets; past_repeat_rate learns
-    from `history` with its labels (only labels more than label_horizon_days before each row)."""
-    X = predictors(new, is_train=False, history=history.drop(columns=[TARGET, SPEND], errors="ignore"),
-                   lookup=customers, features=bundle["features"], labelled=history,
-                   label_horizon_days=label_horizon_days, past_repeat_smoothing=past_repeat_smoothing)
-    probability = bundle["pipeline"].predict_proba(X)[:, 1]
-    result = pd.DataFrame({"ID": X.index, "probability": probability,
-                           TARGET: (probability >= bundle["threshold"]).astype(int)})
-    if not result["ID"].equals(new["ID"].reset_index(drop=True)):
-        raise RuntimeError("Prediction rows don't match the input rows.")
-    return result
+    from `history` with its labels (only labels more than label_horizon_days before each row).
+    The code is in src/client.py, shared with the client interface (app.py), so both give exactly
+    the same result for the same row."""
+    return predict_purchases(new, history, customers, bundle, label_horizon_days, past_repeat_smoothing)
 
 
 if __name__ == "__main__":

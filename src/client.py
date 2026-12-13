@@ -1,0 +1,338 @@
+"""
+The logic behind the client interface (app.py is only the screens).
+
+The rules of the brief, kept by every function here:
+  - each purchase is predicted with that row, train.csv and clientes.csv only, never with other
+    rows of test.csv or of an uploaded file (not even as history);
+  - the probability is exactly the one predict.py gives for the same row: both call
+    predict_purchases below.
+
+A purchase typed in the app has no history columns, so history_features rebuilds them from the
+customer's train.csv purchases before its date. A row of test.csv already has them, and they are
+used as they are (that is what predict.py does).
+"""
+import os
+import re
+
+import joblib
+import numpy as np
+import pandas as pd
+
+from src.cleaning import SPEND, TARGET, predictors
+from src.data import CATEGORICALS, _prepare_history, _window_history, past_repeat_features
+from src.validation import prepare_raw, spend_targets
+
+WINDOWS = (30, 90, 180, 365)                           # the rolling windows of the history columns
+HISTORY_COLUMNS = (["prior_purchase_count", "prior_total_spend", "prior_mean_purchase_value",
+                    "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value",
+                    "days_since_previous_purchase", "customer_tenure_days", "prior_mean_gap_days",
+                    "prior_std_gap_days"]
+                   + [f"{kind}_{days}d" for days in WINDOWS for kind in ("purchase_count", "spend")])
+
+# Short names of the anonymised categories, for the screens only: "Maybe Tomorrow Payment 7" is shown
+# as "Payment 7". The model still gets the original label (clean_transactions keeps only its number).
+CATEGORY_NAMES = {"payment_type": "Payment", "transport_method": "Delivery", "salesperson": "Salesperson",
+                  "commercial_zone": "Zone", "warehouse": "Warehouse", "document_series": "Series"}
+NOT_RECORDED = "Not recorded"
+
+# The four segments: (probability high?, spend high?) -> segment, and what to do with each
+SEGMENTS = {(True, True): "Key account: retain", (False, True): "At risk: send incentive",
+            (True, False): "Loyal, low value: upsell", (False, False): "Low priority"}
+ACTIONS = {
+    "Key account: retain": "Likely to come back and to spend a lot: keep the relationship close.",
+    "At risk: send incentive": "Would spend a lot but is unlikely to come back: a targeted offer is worth it.",
+    "Loyal, low value: upsell": "Likely to come back but spends little: suggest more or bigger purchases.",
+    "Low priority": "Unlikely to come back and to spend much: no special action.",
+}
+
+
+# --- Loading -----------------------------------------------------------------------------------
+
+def load_artifacts(config):
+    """Everything a prediction needs: the classification model saved by main.py, the regression
+    model if it exists yet (client.regression_model_path), train.csv (history and labels),
+    clientes.csv, and the segment cuts. Loaded once by the app (st.cache_resource)."""
+    client = config.get("client") or {}
+    bundle = joblib.load(config["output"]["model_path"])
+    path = client.get("regression_model_path")
+    regression = joblib.load(path) if path and os.path.exists(path) else None   # not saved yet: no spend
+    history = pd.read_csv(config["data"]["train_path"])
+    artifacts = {
+        "bundle": bundle, "regression": regression, "history": history,
+        "customers": pd.read_csv(config["data"]["customers_path"]),
+        "columns": [col for col in history.columns if col not in (TARGET, SPEND)],   # the test.csv columns
+        "horizon": config["cv"]["label_horizon_days"],
+        "smoothing": config["preprocessing"].get("past_repeat_smoothing", 5),
+    }
+    artifacts["cuts"] = {"probability": bundle["threshold"],
+                         "spend": spend_cut(history, client.get("spend_cut", "median")) if regression else None}
+    return artifacts
+
+
+def spend_cut(history, rule="median"):
+    """The spend that separates "high" from "low": the median spend of the customers who came back in
+    train (after cleaning, with the recovered targets: spend_targets), or a fixed number in EUR."""
+    if rule == "median":
+        return float(spend_targets(prepare_raw(history)).median())   # median skips the NaN (no return / unknown)
+    return float(rule)
+
+
+# --- History of a new purchase -----------------------------------------------------------------
+
+def history_features(customer_id, purchase_date, history):
+    """The history columns of a new purchase, from the customer's purchases in `history`
+    (train.csv) strictly BEFORE its date, defined as in train.csv:
+      prior_*: all earlier purchases (std with ddof=1); gaps: days between consecutive ones;
+      days_since_previous_purchase / customer_tenure_days: days since the last / first one;
+      purchase_count_Nd / spend_Nd: purchases in [date - N days, date).
+    A customer with no earlier purchase gets the values of a first purchase in train.csv
+    (counts and spends 0, tenure 0, the rest NaN); fill_no_history in the pipeline does the rest.
+    Rows without a date (the empty rows of train.csv) can't be placed in time, so they are skipped."""
+    date = pd.Timestamp(purchase_date)
+    past = history.loc[history["customer_id"] == customer_id, ["ID", "customer_id", "purchase_date", "Total a Pagar"]]
+    past = past.assign(purchase_date=pd.to_datetime(past["purchase_date"])).dropna(subset=["purchase_date"])
+    past = past[past["purchase_date"] < date].sort_values("purchase_date", kind="stable")
+    amounts = pd.to_numeric(past["Total a Pagar"], errors="coerce")
+    gaps = past["purchase_date"].diff().dt.days.dropna()
+    n = len(past)
+
+    features = {
+        "prior_purchase_count": n, "prior_total_spend": float(amounts.sum()),
+        "prior_mean_purchase_value": amounts.mean() if n else np.nan,
+        "prior_std_purchase_value": amounts.std(ddof=1) if n > 1 else np.nan,
+        "prior_min_purchase_value": amounts.min() if n else np.nan,
+        "prior_max_purchase_value": amounts.max() if n else np.nan,
+        "days_since_previous_purchase": (date - past["purchase_date"].iloc[-1]).days if n else np.nan,
+        "customer_tenure_days": (date - past["purchase_date"].iloc[0]).days if n else 0,
+        "prior_mean_gap_days": gaps.mean() if len(gaps) else np.nan,
+        "prior_std_gap_days": gaps.std(ddof=1) if len(gaps) > 1 else np.nan,
+    }
+    # Rolling windows: the same counting as the cleaning checks in src/data.py ([date - N days, date))
+    base = pd.DataFrame({"customer_id": [customer_id], "purchase_date": [date]})
+    prepared = _prepare_history(past)
+    for days in WINDOWS:
+        window = _window_history(base, prepared, days).iloc[0]
+        features[f"purchase_count_{days}d"] = int(window["transactions_found"])
+        features[f"spend_{days}d"] = float(window["observed_spend"])
+    return features
+
+
+def complete_purchase(purchase, artifacts):
+    """A full test.csv-like row from `purchase` (a dict). Columns it doesn't have are NaN, except
+    the history columns: if any is missing, all of them are rebuilt from train.csv
+    (history_features). A test.csv row has them all, so it is used exactly as it is."""
+    row = {col: np.nan for col in artifacts["columns"]}
+    row.update(purchase)
+    if pd.isna(row["ID"]):
+        row["ID"] = -1                                  # predict_purchases needs an ID; -1 = typed in the app
+    if any(col not in purchase for col in HISTORY_COLUMNS):
+        row.update(history_features(row["customer_id"], row["purchase_date"], artifacts["history"]))
+    return row
+
+
+# --- Predictions -------------------------------------------------------------------------------
+
+def model_inputs(new, history, customers, features, label_horizon_days=90, past_repeat_smoothing=5):
+    """The model inputs of the rows of `new`, as in predict.py: cleaned against `history`
+    (train.csv without its targets), past_repeat_rate learnt from train.csv's labels. Each row
+    only uses itself, train.csv and clientes.csv (cleaning never compares new rows with each other)."""
+    return predictors(new, is_train=False, history=history.drop(columns=[TARGET, SPEND], errors="ignore"),
+                      lookup=customers, features=features, labelled=history,
+                      label_horizon_days=label_horizon_days, past_repeat_smoothing=past_repeat_smoothing)
+
+
+def predict_purchases(new, history, customers, bundle, label_horizon_days=90, past_repeat_smoothing=5):
+    """ID, probability and decision (0/1) for every row of `new`, in the same order: what predict.py
+    writes. `history`: train.csv (with its labels); `bundle`: what main.py saved."""
+    X = model_inputs(new, history, customers, bundle["features"], label_horizon_days, past_repeat_smoothing)
+    probability = bundle["pipeline"].predict_proba(X)[:, 1]
+    result = pd.DataFrame({"ID": X.index, "probability": probability,
+                           TARGET: (probability >= bundle["threshold"]).astype(int)})
+    if not result["ID"].equals(new["ID"].reset_index(drop=True)):
+        raise RuntimeError("Prediction rows don't match the input rows.")
+    return result
+
+
+def predict_spend(new, artifacts):
+    """Expected spend in the next 90 days if the customer returns (regression model), or None when
+    there is no regression model yet. bundle["log_target"]: the model predicts log1p(spend)."""
+    regression = artifacts["regression"]
+    if regression is None:
+        return None
+    X = model_inputs(new, artifacts["history"], artifacts["customers"], regression["features"],
+                     artifacts["horizon"], artifacts["smoothing"])
+    spend = regression["pipeline"].predict(X)
+    spend = np.expm1(spend) if regression.get("log_target") else spend
+    return np.clip(spend, 0, None)                         # a spend is never negative
+
+
+def segment(probability, spend, cuts):
+    """One of the four segments: probability cut = the model's threshold, spend cut = the median
+    spend of the returners in train. None without a spend (no regression model)."""
+    if spend is None or pd.isna(spend):
+        return None
+    return SEGMENTS[(probability >= cuts["probability"], spend >= cuts["spend"])]
+
+
+def _predict_rows(new, artifacts):
+    """The result table for `new` (complete test.csv-like rows): every row predicted from itself,
+    train.csv and clientes.csv only."""
+    bundle = artifacts["bundle"]
+    result = predict_purchases(new, artifacts["history"], artifacts["customers"], bundle,
+                               artifacts["horizon"], artifacts["smoothing"])
+    spend = predict_spend(new, artifacts)
+    result["decision"] = result.pop(TARGET).astype(bool)
+    result["spend"] = spend if spend is not None else np.nan
+    result["expected_value"] = result["probability"] * result["spend"]
+    result["segment"] = [segment(p, s if spend is not None else None, artifacts["cuts"])
+                         for p, s in zip(result["probability"], result["spend"])]
+    return result
+
+
+def predict_one(purchase, artifacts):
+    """Probability, decision, spend and segment of one purchase (a dict with the test.csv columns
+    it knows; at least customer_id and purchase_date). The spend is returned even when the decision
+    is "won't return": it is the spend IF they return."""
+    row = complete_purchase(purchase, artifacts)
+    new = pd.DataFrame([row])
+    result = _predict_rows(new, artifacts).iloc[0]
+    spend = None if artifacts["regression"] is None else float(result["spend"])
+    past = past_repeat_features(new, artifacts["history"], artifacts["horizon"], artifacts["smoothing"]).iloc[0]
+    return {
+        "probability": float(result["probability"]), "decision": bool(result["decision"]),
+        "threshold": artifacts["bundle"]["threshold"], "spend": spend,
+        "expected_value": None if spend is None else float(result["expected_value"]),
+        "segment": result["segment"], "is_new_customer": row["prior_purchase_count"] == 0,
+        "history_summary": {"purchases": int(row["prior_purchase_count"]),
+                            "last_purchase": last_purchase(row["customer_id"], row["purchase_date"], artifacts["history"]),
+                            "spend_365d": row["spend_365d"], "past_repeat_rate": float(past["past_repeat_rate"]),
+                            "labels_known": int(past["past_labels_known"])},
+        "row": row,
+    }
+
+
+def predict_batch(df, artifacts, one_by_one=False):
+    """predict_one for every row of `df` (test.csv format): ID, probability, decision, spend,
+    expected_value, segment. No row uses another: cleaning checks each row only against train.csv,
+    so predicting all rows in one call gives exactly what each row gives alone (tests/check_client.py
+    checks it), and takes about 1 s for test.csv instead of about 11 minutes row by row.
+    one_by_one=True predicts each row in its own call."""
+    rows = pd.DataFrame([complete_purchase(record, artifacts) for record in df.to_dict("records")])
+    if one_by_one:
+        return pd.concat([_predict_rows(rows.iloc[[i]], artifacts) for i in range(len(rows))], ignore_index=True)
+    return _predict_rows(rows, artifacts)
+
+
+# --- Context for the app -----------------------------------------------------------------------
+
+def customer_purchases(customer_id, purchase_date, history):
+    """The customer's train.csv purchases before `purchase_date` (date, Total a Pagar and the categories,
+    with their short names), for the chart."""
+    past = history.loc[history["customer_id"] == customer_id, ["purchase_date", "Total a Pagar"] + CATEGORICALS]
+    past = past.assign(**{col: past[col].map(lambda v, c=col: category_name(c, v)) for col in CATEGORICALS})
+    past = past.assign(purchase_date=pd.to_datetime(past["purchase_date"])).dropna(subset=["purchase_date"])
+    return past[past["purchase_date"] < pd.Timestamp(purchase_date)].sort_values("purchase_date")
+
+
+def last_purchase(customer_id, purchase_date, history):
+    """Date of the customer's last train.csv purchase before `purchase_date` (None if there is none)."""
+    past = customer_purchases(customer_id, purchase_date, history)
+    return None if past.empty else past["purchase_date"].iloc[-1].date()
+
+
+def compare_to_train(row, history, columns):
+    """Percentile of the purchase in each column, against all train.csv purchases (0-100)."""
+    return {col: float((pd.to_numeric(history[col], errors="coerce").dropna() <= row[col]).mean() * 100)
+            for col in columns if pd.notna(row.get(col))}
+
+
+def category_number(value):
+    """The number at the end of a category label, the same one clean_transactions keeps:
+    "Maybe Tomorrow Payment 7" -> 7 (also "7" -> 7). None if the value is missing or has no number."""
+    if pd.isna(value):
+        return None
+    match = re.search(r"(\d+)$", str(value).strip())
+    return int(match.group(1)) if match else None
+
+
+def category_name(col, value):
+    """The short name shown in the app: "Maybe Tomorrow Payment 7" -> "Payment 7", missing -> "Not recorded".
+    Only for display: what goes to the model is still the original value."""
+    number = category_number(value)
+    if number is None:
+        return NOT_RECORDED if pd.isna(value) else str(value)
+    return f"{CATEGORY_NAMES.get(col, col)} {number}"
+
+
+def category_levels(history):
+    """The levels of each categorical column seen in train.csv (the original labels, which the form sends
+    to the model), sorted by their number: 2, 7, 9, 10, 12."""
+    return {col: sorted(history[col].dropna().unique(), key=lambda label: (category_number(label) is None,
+                                                                          category_number(label) or 0, str(label)))
+            for col in CATEGORICALS}
+
+
+# --- Explanations (src/explain.py, by Duarte) ---------------------------------------------------
+
+def explain_purchase(row, artifacts, model="repeat"):
+    """SHAP contributions of this purchase, summed per original variable (the one-hot levels of a
+    column together), with the original values. None until src/explain.py exists.
+
+    What this expects from src/explain.py (to agree with Duarte):
+      shap_contributions(pipeline, X) -> pd.Series: one contribution per column the preprocessor
+          outputs (its get_feature_names_out names), for the single row X;
+      optionally lime_rules(pipeline, X, background) -> (DataFrame of rules and weights, fidelity R²)."""
+    try:
+        from src import explain
+    except ImportError:
+        return None
+    bundle = artifacts["bundle"] if model == "repeat" else artifacts["regression"]
+    if bundle is None:
+        return None
+    new = pd.DataFrame([row])
+    X = model_inputs(new, artifacts["history"], artifacts["customers"], bundle["features"],
+                     artifacts["horizon"], artifacts["smoothing"])
+    contributions = explain.shap_contributions(bundle["pipeline"], X)
+    by_feature = contributions.groupby(lambda name: original_feature(name, bundle["features"])).sum()
+    table = pd.DataFrame({"feature": by_feature.index, "contribution": by_feature.to_numpy(),
+                          "value": [X.iloc[0][f] if f in X.columns else np.nan for f in by_feature.index]})
+    table = table.reindex(table["contribution"].abs().sort_values(ascending=False).index).reset_index(drop=True)
+    table["sentence"] = [describe(f, v, c) for f, v, c in zip(table["feature"], table["value"], table["contribution"])]
+    lime = explain.lime_rules(bundle["pipeline"], X, artifacts["history"]) if hasattr(explain, "lime_rules") else None
+    return {"contributions": table, "lime": lime}
+
+
+def original_feature(name, features):
+    """The model input a preprocessor column comes from: "numeric__spend_365d" -> spend_365d,
+    "categorical__payment_type_12" -> payment_type (one-hot levels belong to their column)."""
+    short = name.split("__", 1)[-1]
+    for feature in sorted(features, key=len, reverse=True):    # longest first: spend_365d before spend_36...
+        if short == feature or short.startswith(feature + "_"):
+            return feature
+    return short
+
+
+# Plain-language sentences for the most common inputs; the others use "name = value"
+SENTENCES = {
+    "purchase_count_365d": "Bought {v:.0f} times last year", "purchase_count_90d": "Bought {v:.0f} times in the last 90 days",
+    "purchase_count_180d": "Bought {v:.0f} times in the last 180 days", "prior_purchase_count": "{v:.0f} purchases before this one",
+    "spend_365d": "Spent {v:,.0f} EUR last year", "spend_90d": "Spent {v:,.0f} EUR in the last 90 days",
+    "days_since_previous_purchase": "{v:.0f} days since the previous purchase",
+    "prior_mean_gap_days": "Usually buys every {v:.0f} days", "past_repeat_rate": "Came back after {v:.0%} of past purchases",
+    "customer_tenure_days": "Customer for {v:.0f} days", "Total a Pagar": "This purchase: {v:,.0f} EUR",
+}
+
+
+def describe(feature, value, contribution):
+    """One sentence for one contribution, e.g. "Bought 14 times last year (+0.18)"."""
+    if feature in CATEGORY_NAMES:                       # a category: its short name, e.g. "Payment 7"
+        text = (f"{feature.replace('_', ' ').capitalize()} not recorded" if pd.isna(value)
+                else category_name(feature, value))
+        return f"{text} ({contribution:+.2f})"
+    if pd.isna(value):
+        return f"{feature} not recorded ({contribution:+.2f})"
+    try:
+        text = SENTENCES[feature].format(v=float(value)) if feature in SENTENCES else f"{feature} = {value}"
+    except (TypeError, ValueError):
+        text = f"{feature} = {value}"
+    return f"{text} ({contribution:+.2f})"

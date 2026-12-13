@@ -1,0 +1,12 @@
+# Theme of the client interface (app.py): light background, one main colour (petrol blue).
+# Green and orange are used only in the app, for "will return" and "at risk".
+[theme]
+base = "light"
+primaryColor = "#0F766E"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6F6"
+textColor = "#1F2933"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false

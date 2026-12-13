@@ -71,6 +71,29 @@ generated output, not source.
 
 You're free to improve on this structure or restructure it entirely -- what matters is that your project stays runnable end-to-end with a single command, and that each piece (data, preprocessing, model, evaluation) stays easy to find and change independently.
 
+## Client interface
+
+A small web app (`app.py`, built with Streamlit) for scoring a new purchase: it shows the
+probability that the customer buys again in the next 90 days, the decision, the expected spend
+(once the spend model is saved) and a short explanation. It needs `models/model.joblib`, so run
+`python main.py` at least once first. Each purchase is scored using only that row, `train.csv`
+and `clientes.csv`, the same way as `predict.py`.
+
+### macOS / Linux
+```bash
+source venv/bin/activate
+streamlit run app.py
+```
+
+### Windows -- PowerShell
+```powershell
+venv\Scripts\activate
+streamlit run app.py
+```
+
+The app opens in your browser at `http://localhost:8501`. Stop it with `Ctrl+C` in the terminal.
+`tests/check_client.py` checks that the app's predictions equal `predict.py`'s.
+
 ## Dataset
 
 See `data/README.md`.
