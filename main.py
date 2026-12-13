@@ -25,13 +25,14 @@ import yaml
 
 from src.cleaning import TARGET, predictors
 from src.data import load_data
-from src.evaluate import cv_report, evaluate_folds, oof_classification_report, threshold_rule, validation_labels
+from src.evaluate import (cv_report, errors_by_history, evaluate_folds, oof_classification_report,
+                          threshold_rule, validation_labels)
 from src.model import (ProbeSelector, build_pipeline, build_selector, describe_params, model_label,
                        model_params_text, model_search_space, selection_label, selection_search_space,
                        with_probe)
 from src.preprocessing import numeric_columns
 from src.results import save_run, save_scores
-from src.validation import build_folds, describe_folds, inner_folds, prepare_raw
+from src.validation import build_folds, describe_folds, inner_folds, prepare_raw, selector_fit_params
 
 
 def load_config(path: str = "config.yaml") -> dict:
@@ -72,7 +73,8 @@ def main():
     customers = load_data(config["data"]["customers_path"])
     raw = prepare_raw(load_data(config["data"]["train_path"]))
     smoothing = config["preprocessing"].get("past_repeat_smoothing", 5)
-    folds = build_folds(raw, cv_config, customers, features, smoothing)
+    selection_args = (selection_config, config["preprocessing"])
+    folds = build_folds(raw, cv_config, customers, features, smoothing, *selection_args)
 
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   threshold: "
           f"{'chosen on validation (' + rule + ')' if threshold_config.get('optimize') else threshold_config.get('default', 0.5)}"
@@ -120,7 +122,8 @@ def main():
         # Honest estimate on the same outer folds: each outer fold tunes (hyperparameters and
         # threshold) on folds made of its own training rows only
         print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
-        nested_inner = inner_folds(raw, cv_config, tuning_config["n_splits"], customers, features, smoothing)
+        nested_inner = inner_folds(raw, cv_config, tuning_config["n_splits"], customers, features, smoothing,
+                                  *selection_args)
         final_scores, oof_proba = nested_cross_validate(
             pipeline, folds, nested_inner, metrics, selection_metric, threshold_config,
             search_space, n_trials, tuning_seed,
@@ -148,13 +151,17 @@ def main():
     # Each validation row decided at the threshold its fold used (with tuning, each outer fold chose its own)
     row_threshold = pd.concat([pd.Series(t, index=fold.X_val.index)
                                for fold, t in zip(folds, final_scores["threshold"])]).loc[oof_proba.index]
-    report += "\n\n" + oof_classification_report(validation_labels(folds, oof_proba.index), oof_proba, row_threshold)
+    truth = validation_labels(folds, oof_proba.index)
+    report += "\n\n" + oof_classification_report(truth, oof_proba, row_threshold)
+    errors = errors_by_history(truth, oof_proba, row_threshold, raw.set_index("ID")["prior_purchase_count"])
+    report += "\n\nValidation errors by purchase history:\n" + errors.to_string(float_format=lambda v: f"{v:.1%}")
 
     # Final model: all training rows, cleaned as in training, with the chosen threshold
     X_all = predictors(raw, is_train=True, history=raw, lookup=customers, features=features,
                        label_horizon_days=cv_config["label_horizon_days"], past_repeat_smoothing=smoothing)
     y_all = raw.set_index("ID")[TARGET].loc[X_all.index].astype(int)
-    pipeline.fit(X_all, y_all)
+    fit_params = selector_fit_params(raw, cv_config, customers, features, smoothing, *selection_args)
+    pipeline.fit(X_all, y_all, **fit_params)
     refit = (f"Final model: {model_type} refit on all {len(X_all)} training rows; "
              f"decision threshold {threshold:.2f}.")
     if selection_enabled:

@@ -79,7 +79,7 @@ def nested_cross_validate(pipeline, outer_folds, inner_folds, metrics: list, sel
     for number, (outer, inner) in enumerate(zip(outer_folds, inner_folds), start=1):
         best_pipeline, threshold, study = tune_pipeline(pipeline, inner, selection_metric, threshold_config,
                                                         search_space, n_trials, random_state)
-        best_pipeline.fit(outer.X_train, outer.y_train)
+        best_pipeline.fit(outer.X_train, outer.y_train, **outer.fit_params)
         probabilities = (pd.Series(best_pipeline.predict_proba(outer.X_train)[:, 1], index=outer.X_train.index),
                          pd.Series(best_pipeline.predict_proba(outer.X_val)[:, 1], index=outer.X_val.index))
         table = fold_table([outer], [probabilities], metrics, selection_metric, [threshold])

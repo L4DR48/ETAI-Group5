@@ -14,7 +14,6 @@ from sklearn.feature_selection import (
 )
 from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import TimeSeriesSplit
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
@@ -45,7 +44,8 @@ class VoteSelector(SelectorMixin, BaseEstimator):
         if self.task == "classification":      # class 08, Section 4
             forest = RandomForestClassifier(n_estimators=200, min_samples_leaf=20, random_state=self.random_state, n_jobs=-1).fit(X, y)
             booster = GradientBoostingClassifier(random_state=self.random_state).fit(X, y)
-            lasso = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear").fit(X, y)
+            lasso = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear",
+                                       random_state=self.random_state).fit(X, y)
         elif self.task == "regression":        # same three kinds of voter, for a numeric target
             forest = RandomForestRegressor(n_estimators=200, min_samples_leaf=20, random_state=self.random_state, n_jobs=-1).fit(X, y)
             booster = GradientBoostingRegressor(random_state=self.random_state).fit(X, y)
@@ -76,7 +76,7 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
       f_test        SelectFdr with the F-test (alpha 0.05, false discovery rate)
       mutual_info   columns whose mutual information with the target is above the mean
       random_forest SelectFromModel(random forest, threshold="mean"): above-average importance
-      rfe           RFECV with a linear model, scored on TimeSeriesSplit(3) (rows must be sorted by date)
+      rfe           RFECV with a linear model, using date-aligned folds with a label gap
     min_votes "majority" = len(voters) // 2 + 1. votes_ holds the votes per column (a pandas Series).
     If no column reaches min_votes, the column(s) with the most votes are kept.
     """
@@ -97,7 +97,7 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
             return int(self.min_votes)
         raise ValueError(f"min_votes must be 'majority' or an int between 1 and {n_voters}, not {self.min_votes!r}")
 
-    def fit(self, X, y):
+    def fit(self, X, y, *, cv=None):
         voters = list(self.voters)
         if len(voters) < 3:
             raise ValueError(f"MultiSelectorVote needs at least 3 voters, got {len(voters)}: {voters}")
@@ -107,11 +107,13 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
         if self.task not in ("classification", "regression"):
             raise ValueError(f"Unknown task: {self.task}. Options: classification, regression")
         self.required_votes()                                   # checks min_votes before the slow part
+        if "rfe" in voters and cv is None:
+            raise ValueError("The rfe voter needs date-based splits. Use selector_fit_params.")
 
         names = np.asarray(X.columns, dtype=object) if hasattr(X, "columns") else \
             np.asarray([f"x{i}" for i in range(X.shape[1])], dtype=object)
         values = np.asarray(X, dtype=float)
-        ballots = {voter: self._vote(voter, values, np.asarray(y)) for voter in voters}
+        ballots = {voter: self._vote(voter, values, np.asarray(y), cv) for voter in voters}
         self.ballots_ = pd.DataFrame(ballots, index=names)    # one True/False column per voter
         self.votes_ = self.ballots_.sum(axis=1).astype(int)
         self.n_features_in_ = X.shape[1]
@@ -119,7 +121,7 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
             self.feature_names_in_ = names
         return self
 
-    def _vote(self, voter, X, y):
+    def _vote(self, voter, X, y, cv):
         """The columns one selector votes for (a True/False array)."""
         classification = self.task == "classification"
         if voter == "f_test":
@@ -132,9 +134,11 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
                 n_estimators=200, random_state=self.random_state, n_jobs=-1)
             return SelectFromModel(forest, threshold="mean").fit(X, y).get_support()
         # rfe: drop 10% of the columns per step; the number kept is chosen by time-ordered CV
-        model = LogisticRegression(max_iter=2000) if classification else LinearRegression()
+        # A small, dense design: solve the Newton step directly. The default
+        # iterative solver hit its iteration limit on these differently scaled inputs.
+        model = LogisticRegression(solver="newton-cholesky") if classification else LinearRegression()
         scoring = "roc_auc" if classification else "neg_root_mean_squared_error"
-        return RFECV(model, step=0.1, cv=TimeSeriesSplit(n_splits=3), scoring=scoring).fit(X, y).get_support()
+        return RFECV(model, step=0.1, cv=cv, scoring=scoring).fit(X, y).get_support()
 
     def _get_support_mask(self):
         votes = self.votes_.to_numpy()
@@ -152,8 +156,8 @@ class ProbeSelector(SelectorMixin, BaseEstimator):
     probe is random_noise, a column the data already has. The probe itself is always dropped.
 
     fit uses the training rows of the fold only (as every selector here):
-      1. The rows arrive sorted by purchase date, so the latest `holdout_fraction` of them become an
-         inner holdout and the rest fit the forest (time order, like the folds themselves).
+      1. selector_fit_params builds a separate date-aligned holdout, leaving the label gap
+         and fitting its own preprocessing on the earlier rows.
       2. n_repeats times: a random forest (`forest_params`, a new seed each time) is fitted and each
          variable's permutation importance is measured on the holdout: how much ROC AUC drops when
          its columns are shuffled. ROC AUC, not F1, because it doesn't depend on a threshold.
@@ -203,7 +207,7 @@ class ProbeSelector(SelectorMixin, BaseEstimator):
                     return original
         return name
 
-    def fit(self, X, y):
+    def fit(self, X, y, *, holdout=None):
         if self.task != "classification":
             raise ValueError("ProbeSelector scores ROC AUC, so it is for the classification task only")
         if not hasattr(X, "columns"):
@@ -216,11 +220,16 @@ class ProbeSelector(SelectorMixin, BaseEstimator):
             raise ValueError(f"The probe column '{self.probe}' is not among the inputs: add it to "
                              "preprocessing.numeric_features (main.py does it when method is 'probe')")
 
-        values, target = np.asarray(X, dtype=float), np.asarray(y)
-        split = int(round(len(values) * (1 - self.holdout_fraction)))     # earliest rows fit, latest score
-        fit_X, fit_y, hold_X, hold_y = values[:split], target[:split], values[split:], target[split:]
-        variables = list(dict.fromkeys(self.groups_))                     # in column order
-        positions = {v: np.flatnonzero(self.groups_.to_numpy() == v) for v in variables}
+        if holdout is None:
+            raise ValueError("ProbeSelector needs a separate time holdout. Use selector_fit_params.")
+        if holdout.y_train.nunique() != 2 or holdout.y_val.nunique() != 2:
+            raise ValueError("The probe needs both classes in each part of the holdout.")
+        fit_X, fit_y = np.asarray(holdout.X_train, dtype=float), np.asarray(holdout.y_train)
+        hold_X, hold_y = np.asarray(holdout.X_val, dtype=float), np.asarray(holdout.y_val)
+        # Levels visible at the end of training may not exist in the earlier fit.
+        groups = np.asarray([self._variable(c) for c in holdout.X_train.columns])
+        variables = list(dict.fromkeys(groups))
+        positions = {v: np.flatnonzero(groups == v) for v in variables}
 
         rng = np.random.default_rng(self.random_state)
         importances = np.zeros((len(variables), self.n_repeats))
@@ -247,7 +256,7 @@ class ProbeSelector(SelectorMixin, BaseEstimator):
         self.summary_ = (pd.DataFrame({"mean": mean, "std": self.importances_.std(axis=1, ddof=1),
                                        "wins": wins, "kept": kept})
                          .sort_values("mean", ascending=False))
-        self.support_ = self.groups_.map(kept).to_numpy(dtype=bool)
+        self.support_ = self.groups_.map(kept).eq(True).to_numpy(dtype=bool)
         self.n_features_in_ = X.shape[1]
         self.feature_names_in_ = columns
         return self

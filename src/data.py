@@ -393,6 +393,47 @@ def mark_prior_maximum_missing(data, history, flagged_ids, tolerance=0.01):
     return result, audit
 
 
+def _annual_from_cumulative(base, history, lifetime_count, total, expected, sentinel):
+    """Subtract cumulative spend at the last purchase before the 365-day window."""
+    missing = pd.Series(np.nan, index=base.index)
+    if not {"prior_purchase_count", "prior_total_spend"}.issubset(history.columns):
+        return missing
+
+    # If N of the customer's L prior purchases are in the year, purchase L-N
+    # must be the last one outside it. Its own prior count must be L-N-1.
+    outside = lifetime_count - expected
+    query = pd.DataFrame({
+        "customer_id": base["customer_id"].astype(object),
+        "start": base["purchase_date"].astype("datetime64[ns]") - pd.Timedelta(days=365),
+    }).dropna()
+    past = history[["customer_id", "purchase_date", "prior_purchase_count",
+                    "prior_total_spend", "Total a Pagar"]].copy()
+    past["purchase_date"] = pd.to_datetime(past["purchase_date"], errors="coerce").astype("datetime64[ns]")
+    past = past.dropna(subset=["customer_id", "purchase_date"])
+    if query.empty or past.empty:
+        return missing
+
+    # The left endpoint belongs to the year. Do not select it as an anchor.
+    past["customer_id"] = past["customer_id"].astype(object)
+    past["ambiguous"] = past.duplicated(["customer_id", "purchase_date"], keep=False)
+    anchor = pd.merge_asof(
+        query.sort_values("start").reset_index(), past.sort_values("purchase_date"),
+        by="customer_id", left_on="start", right_on="purchase_date",
+        direction="backward", allow_exact_matches=False,
+    ).set_index("index").reindex(base.index)
+    paid = _numeric(anchor, "Total a Pagar")
+    before = _numeric(anchor, "prior_total_spend")
+    valid = (
+        _valid_count(lifetime_count) & _valid_count(expected) & outside.gt(0)
+        & _numeric(anchor, "prior_purchase_count").eq(outside - 1)
+        & anchor["ambiguous"].eq(False)
+        & total.between(0, sentinel, inclusive="left")
+        & before.between(0, sentinel, inclusive="left")
+        & paid.between(0, sentinel, inclusive="left")
+    )
+    return (total - (before + paid)).round(2).where(valid)
+
+
 def mark_rolling_spend_missing(
     data, history, windows=(30, 90, 180, 365), tolerance=0.01, sentinel=1e9
 ):
@@ -412,7 +453,8 @@ def mark_rolling_spend_missing(
     bounds, zero-count identities and reference-history comparisons. For
     annual recovery, a shorter window such as 180 days supplies a candidate
     when its checked amount is available and the purchase counts match.
-    Shorter windows are checked even when only 365 days is requested.
+    A cumulative balance immediately before the window can also verify
+    annual spending. Shorter windows are checked even for 365 days alone.
     Only requested windows are modified.
 
     windows, tolerance and sentinel can be supplied from config.yaml.
@@ -593,6 +635,8 @@ def mark_rolling_spend_missing(
                 )
                 lower_bounds.append(shorter_spend)
 
+            balance = _annual_from_cumulative(base, history, lifetime_count, total, expected, sentinel)
+            annual_evidence["cumulative_history"] = balance
             verified = _consistent_candidate(annual_evidence, info, total, tolerance)
             lower_bound = pd.concat(lower_bounds, axis=1).max(axis=1)
             verified = verified.where(
@@ -619,6 +663,8 @@ def mark_rolling_spend_missing(
         audit["verified_spend"] = verified
         audit["recovery_status"] = "unresolved"
         audit.loc[verified.notna(), "recovery_status"] = "verified_from_row"
+        if days == 365:
+            audit.loc[verified.notna() & balance.notna(), "recovery_status"] = "cumulative_history"
         audit.loc[
             verified.notna() & info["complete_window_history"], "recovery_status"
         ] = "complete_history"
@@ -666,17 +712,23 @@ def past_repeat_features(data, labelled, label_horizon_days=90, smoothing=5):
     `labelled` (e.g. the empty rows) are ignored.
       past_labels_known = n, the number of those labels (0 when none is known yet)
       past_repeat_rate  = (repeats + prior * m) / (n + m), with m = `smoothing` (m = 0: the raw rate)
-    The prior is the repeat rate of all the labels in `labelled` (for a validation fold: its training
-    rows; for test: train.csv), so a rate built on few labels is pulled towards it, and n = 0 gives
-    the prior itself."""
+    The prior is the repeat rate across customers at that same cutoff. Before any
+    outcome is available, use a neutral 0.5. A row never contributes its own label."""
+    if not np.isfinite(smoothing) or smoothing < 0 or label_horizon_days < 0:
+        raise ValueError("Smoothing and the label horizon must be non-negative.")
     known = labelled.dropna(subset=["purchase_date", LABEL])[["customer_id", "purchase_date", LABEL]].copy()
     known["purchase_date"] = pd.to_datetime(known["purchase_date"])
-    prior = known[LABEL].mean()
+    known = known.sort_values("purchase_date", kind="stable")
+    cutoffs = pd.to_datetime(data["purchase_date"]) - pd.Timedelta(days=label_horizon_days)
+    # A single mean over the whole training set would include future outcomes.
+    eligible = known["purchase_date"].searchsorted(cutoffs, side="left")
+    eligible[cutoffs.isna().to_numpy()] = 0
+    successes = np.r_[0.0, known[LABEL].to_numpy(dtype=float).cumsum()]
+    prior = np.divide(successes[eligible], eligible, out=np.full(len(data), 0.5), where=eligible > 0)
     # For each customer: label dates in order, and the running number of repeats up to each one
     by_customer = {c: (g["purchase_date"].to_numpy(), np.cumsum(g[LABEL].to_numpy()))
-                   for c, g in known.sort_values("purchase_date", kind="stable").groupby("customer_id")}
+                   for c, g in known.groupby("customer_id")}
 
-    cutoffs = pd.to_datetime(data["purchase_date"]) - pd.Timedelta(days=label_horizon_days)
     n = np.zeros(len(data))
     repeats = np.zeros(len(data))
     for i, (customer, cutoff) in enumerate(zip(data["customer_id"], cutoffs)):
@@ -692,9 +744,7 @@ def past_repeat_features(data, labelled, label_horizon_days=90, smoothing=5):
 
 
 def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90, past_repeat_smoothing=5):
-    """Add the candidate features: gap_ratio, tax_rate, island_missing (the three kept), and
-    spend_trend, count_trend, purchase_month, past_repeat_rate, past_labels_known (class 12,
-    Section 7; to be tested before they go into config.yaml).
+    """Build the engineered features. config.yaml determines which are model inputs.
 
     Everything uses only the row itself and the customer table, except past_repeat_rate and
     past_labels_known, which also use `labelled`: purchases with known labels (default: `data`

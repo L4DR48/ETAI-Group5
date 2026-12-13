@@ -12,6 +12,7 @@ from src.cleaning import clean_transactions
 from src.data import add_candidate_features
 from src.model import MultiSelectorVote, VoteSelector
 from src.preprocessing import build_preprocessor, load_config, numeric_columns
+from src.validation import time_folds
 
 TARGET, SPEND = "repeat_purchase_90d", "spend_next_90d"
 settings = load_config("config.yaml")
@@ -21,15 +22,17 @@ config, selection = settings["preprocessing"], settings["feature_selection"]
 train_raw, test_raw = pd.read_csv("data/train.csv"), pd.read_csv("data/test.csv")
 clientes = pd.read_csv("data/clientes.csv")
 train = add_candidate_features(clean_transactions(train_raw, history=train_raw, is_train=True), clientes)
-test = add_candidate_features(clean_transactions(test_raw, history=train_raw, is_train=False), clientes)
+test = add_candidate_features(clean_transactions(test_raw, history=train_raw, is_train=False), clientes,
+                              labelled=train_raw)
 X_train, y_train = train.drop(columns=[TARGET, SPEND]), train[TARGET]
 
 
 def select(X, y, preprocessing_config, task):
     """Fits the preprocessor and a VoteSelector on (X, y); returns both and the selector's votes."""
-    prep = build_preprocessor(preprocessing_config).fit(X, y)          # y: the target encoder learns from it
+    prep = build_preprocessor(preprocessing_config, task=task)
+    encoded = prep.fit_transform(X, y)  # cross-fitted, just as in the training pipeline
     selector = VoteSelector(min_votes=selection["min_votes"], random_state=selection["random_state"],
-                            task=task, lasso_alpha=selection["lasso_alpha"]).fit(prep.transform(X), y)
+                            task=task, lasso_alpha=selection["lasso_alpha"]).fit(encoded, y)
     votes = pd.Series(selector.votes_, index=prep.get_feature_names_out(), name="votes")
     return prep, selector, votes
 
@@ -58,7 +61,8 @@ print(f"   commercial_zone columns kept: {sorted(n for n in kept_classification 
 
 # The L1 voter must really use an L1 penalty. In older scikit-learn, l1_ratio=1.0 is ignored without
 # penalty="elasticnet", so the model falls back to L2 and no coefficient is ever exactly 0.
-l1_voter = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear").fit(prep.transform(X_train), y_train)  # as in VoteSelector
+l1_voter = LogisticRegression(l1_ratio=1.0, C=0.01, solver="liblinear", random_state=selection["random_state"])
+l1_voter.fit(build_preprocessor(config).fit_transform(X_train, y_train), y_train)
 zero_coefficients = int((l1_voter.coef_ == 0).sum())
 print(f"   L1 voter: {zero_coefficients} of {l1_voter.coef_.size} coefficients exactly 0")
 if zero_coefficients == 0:
@@ -108,11 +112,13 @@ same_input_columns = list(prep.transform(test).columns) == list(prep.transform(X
 print(f"   train: {train_selected.shape} | test: {test_selected.shape} | one purchase: {one_selected.shape} | "
       f"same columns before selection: {same_input_columns} | kept: {len(kept_names)}")
 
-print("e) multi_vote (MultiSelectorVote): fit on train sorted by date (the rfe voter's TimeSeriesSplit needs it)")
+print("e) multi_vote (MultiSelectorVote): date-aligned folds with the configured label gap")
 order = np.argsort(X_train["purchase_date"].to_numpy(), kind="stable")
 X_sorted, y_sorted = X_train.iloc[order], y_train.iloc[order]
-prep_sorted = build_preprocessor(config).fit(X_sorted, y_sorted)
-multi = MultiSelectorVote(random_state=selection["random_state"]).fit(prep_sorted.transform(X_sorted), y_sorted)
+encoded = build_preprocessor(config).fit_transform(X_sorted, y_sorted)
+splits = time_folds(X_sorted["purchase_date"], 3, 0.25, settings["cv"]["label_horizon_days"])
+multi = MultiSelectorVote(random_state=selection["random_state"]).fit(
+    encoded, y_sorted, cv=[(train_idx, val_idx) for train_idx, val_idx, _ in splits])
 ballots = multi.ballots_.assign(votes=multi.votes_)
 ballots.index = [name.split("__", 1)[1] for name in ballots.index]
 with_votes = ballots[ballots["votes"] > 0].sort_values("votes", ascending=False)
@@ -122,8 +128,8 @@ print(f"   columns with 0 votes: {(ballots['votes'] == 0).sum()} of {len(ballots
 kept = ballots.index[multi.get_support()]
 print(f"   kept with min_votes='majority' ({multi.required_votes()} of {len(multi.voters)}): {len(kept)} -> {list(kept)}")
 try:
-    MultiSelectorVote(voters=("f_test", "rfe")).fit(prep_sorted.transform(X_sorted), y_sorted)
-    print("   2 voters: NO ERROR (wrong)")
+    MultiSelectorVote(voters=("f_test", "rfe")).fit(encoded, y_sorted)
+    raise AssertionError("Expected the two-voter configuration to fail")
 except ValueError as error:
     print(f"   2 voters -> ValueError: {error}")
 four, three = MultiSelectorVote(), MultiSelectorVote(voters=("f_test", "mutual_info", "rfe"))

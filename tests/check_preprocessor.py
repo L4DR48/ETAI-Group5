@@ -112,21 +112,22 @@ for encoder in ["onehot", "target", "onehot_target", "ordinal", "count"]:
     print(f"   {encoder:14s} columns: {out.shape[1]} | rows: {len(out)} (test: {len(test)}) | NaN: {out.isna().sum().sum()}"
           f" | feature names: {len(names)} | target-encoded: {target_encoded}")
 
-print("10) candidate features from class 12 (not model inputs yet)")
+print("10) candidate features from class 12")
 new_columns = ["spend_trend", "count_trend", "purchase_month", "past_repeat_rate", "past_labels_known"]
 print(f"   in train: {all(c in labelled_train.columns for c in new_columns)} | in test: {all(c in test.columns for c in new_columns)}")
 horizon = load_config("config.yaml")["cv"]["label_horizon_days"]
 m = config["past_repeat_smoothing"]
 known = labelled_train.dropna(subset=["purchase_date", "repeat_purchase_90d"])
-prior = known["repeat_purchase_90d"].mean()
-print(f"   train: prior (repeat rate of its labels) = {prior:.4f} | smoothing m = {m} | horizon = {horizon} days")
+print(f"   prior from eligible labels at each purchase | smoothing m = {m} | horizon = {horizon} days")
 
 # Spot-check past_repeat_rate by hand on 3 rows of different customers with a few known labels
 examples = labelled_train[labelled_train["past_labels_known"].between(2, 6)].drop_duplicates("customer_id").head(3)
 for _, row in examples.iterrows():
-    used = known[(known["customer_id"] == row["customer_id"])
-                 & (known["purchase_date"] < row["purchase_date"] - pd.Timedelta(days=horizon))]
+    eligible = known.loc[known["purchase_date"] < row["purchase_date"] - pd.Timedelta(days=horizon)]
+    prior = eligible["repeat_purchase_90d"].mean() if len(eligible) else 0.5
+    used = eligible.loc[eligible["customer_id"] == row["customer_id"]]
     by_hand = (used["repeat_purchase_90d"].sum() + prior * m) / (len(used) + m)
+    assert np.isclose(by_hand, row["past_repeat_rate"]) and len(used) == row["past_labels_known"]
     print(f"   customer {row['customer_id']}, purchase of {row['purchase_date'].date()}: labels used "
           f"{[(d.date().isoformat(), int(y)) for d, y in zip(used['purchase_date'], used['repeat_purchase_90d'])]}")
     print(f"      by hand: ({int(used['repeat_purchase_90d'].sum())} + {prior:.4f} x {m}) / ({len(used)} + {m}) = {by_hand:.4f}"

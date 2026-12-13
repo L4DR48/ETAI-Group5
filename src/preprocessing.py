@@ -1,14 +1,14 @@
 """The preprocessor that goes inside the model Pipeline.
 
 1. fill_no_history: structural gaps (the customer has no history yet) get a fixed value.
-2. Numeric columns: optional capping -> optional log1p -> scaler -> imputer for the random gaps.
+2. Numeric columns: optional capping -> optional log1p -> scaler -> imputer, with annual spend bounds.
 3. Categorical columns: missing becomes its own category -> an encoder chosen in config.yaml (one-hot,
    target, one-hot + target for the many-level columns, ordinal, or count).
 4. Optional anomaly score (class 12): one extra column, how unusual each row is compared with the training rows.
 
 Structure from class 10 (10_missing_values.ipynb): _NUMERIC_IMPUTERS chosen with numeric_strategy,
 and numeric columns scaled first, then imputed. Everything learned (quantiles, scaler, imputer,
-encoder) is fitted on the training rows only, and never sees the target.
+encoder) is fitted on training rows only. Only target encoding uses the training labels.
 """
 from functools import partial
 
@@ -104,6 +104,37 @@ class QuantileCapper(BaseEstimator, TransformerMixin):
 
     def get_feature_names_out(self, input_features=None):
         return self.feature_names_in_
+
+
+class NumericPipeline(Pipeline):
+    """Keep annual spend estimates within the row's known spending limits."""
+
+    def fit_transform(self, X, y=None, **params):
+        return self._bound_spend(X, super().fit_transform(X, y, **params))
+
+    def transform(self, X, **params):
+        return self._bound_spend(X, super().transform(X, **params))
+
+    def _bound_spend(self, X, transformed):
+        field = "spend_365d"
+        if "impute" not in self.named_steps or field not in transformed or not X[field].isna().any():
+            return transformed
+
+        rows = X.loc[X[field].isna()]
+        shorter = [c for c in ("spend_30d", "spend_90d", "spend_180d") if c in rows]
+        lower = rows[shorter].max(axis=1).fillna(0).clip(lower=0)
+        upper = rows.get("prior_total_spend")
+        # Limits in euros must pass through the *annual* cap, log and scaler.
+        # Other spend columns have their own fitted scales and cannot be compared directly.
+        before_imputation = Pipeline(self.steps[:-1])
+
+        def in_model_units(amount):
+            return before_imputation.transform(rows.assign(spend_365d=amount))[field]
+
+        low = in_model_units(lower)
+        high = None if upper is None else in_model_units(upper.where(upper >= lower))
+        transformed.loc[rows.index, field] = transformed.loc[rows.index, field].clip(low, high)
+        return transformed
 
 
 class AnomalyScore(TransformerMixin, BaseEstimator):
@@ -283,7 +314,7 @@ def build_preprocessor(config, task="classification"):
         raise ValueError(f"Unknown encoder: {encoder}. Options: onehot, target, onehot_target, ordinal, count, native")
 
     columns = ColumnTransformer([
-        ("numeric", Pipeline(numeric_steps), without_dropped(numeric_columns(config))),
+        ("numeric", NumericPipeline(numeric_steps), without_dropped(numeric_columns(config))),
         *categorical_transformers,
     ])
     no_history = FunctionTransformer(fill_no_history, feature_names_out="one-to-one",

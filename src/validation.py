@@ -12,12 +12,13 @@ training purchase), so validation copies that:
 
 time_folds is the function from notebook 04, Section 4, with the history rows added.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 
 from src.cleaning import SPEND, TARGET, clean_transactions, predictors
+from src.preprocessing import build_preprocessor
 
 
 @dataclass
@@ -27,6 +28,7 @@ class Fold:
     y_train: pd.Series
     X_val: pd.DataFrame
     y_val: pd.Series
+    fit_params: dict = field(default_factory=dict)
 
 
 def prepare_raw(raw, date_column="purchase_date"):
@@ -74,16 +76,39 @@ def _splits(raw, cv_config):
                       cv_config["label_horizon_days"], cv_config.get("gap_rows_as_history", True))
 
 
-def inner_folds(raw, cv_config, n_inner_splits, customers, features, past_repeat_smoothing=5):
+def selector_fit_params(raw, cv_config, customers, features, smoothing, selection, preprocessing):
+    """Prepare internal validation using only this fit's training purchases."""
+    if not selection or not selection.get("enabled"):
+        return {}
+    method = selection.get("method")
+    if method == "multi_vote" and "rfe" in selection.get("voters", ["rfe"]):
+        splits = time_folds(raw["purchase_date"], 3, 0.25, cv_config["label_horizon_days"])
+        return {"select__cv": [(train, val) for train, val, _ in splits]}
+    if method != "probe":
+        return {}
+
+    fraction = (selection.get("probe") or {}).get("holdout_fraction", 0.25)
+    split = {**cv_config, "n_splits": 1, "initial_train_fraction": 1 - fraction}
+    # Rebuild history, encodings and imputation inside the split. Slicing an
+    # already transformed matrix here would let the holdout influence the fit.
+    holdout, = build_folds(raw, split, customers, features, smoothing)
+    prep = build_preprocessor(preprocessing)
+    holdout.X_train = prep.fit_transform(holdout.X_train, holdout.y_train)
+    holdout.X_val = prep.transform(holdout.X_val)
+    return {"select__holdout": holdout}
+
+
+def inner_folds(raw, cv_config, n_inner_splits, customers, features, past_repeat_smoothing=5,
+                selection=None, preprocessing=None):
     """For nested CV: for every outer fold, the time folds of that fold's training rows only
     (same settings, `n_inner_splits` folds), so tuning never sees the outer validation rows."""
     inner_config = {**cv_config, "n_splits": n_inner_splits}
     return [build_folds(raw.iloc[train_idx].reset_index(drop=True), inner_config, customers, features,
-                        past_repeat_smoothing)
+                        past_repeat_smoothing, selection, preprocessing)
             for train_idx, _, _ in _splits(raw, cv_config)]
 
 
-def build_folds(raw, cv_config, customers, features, past_repeat_smoothing=5):
+def build_folds(raw, cv_config, customers, features, past_repeat_smoothing=5, selection=None, preprocessing=None):
     """Cleaned Fold objects for the time folds of `raw` (the output of prepare_raw).
 
     Training rows are cleaned with themselves as history (each row is checked only against
@@ -107,7 +132,9 @@ def build_folds(raw, cv_config, customers, features, past_repeat_smoothing=5):
                            labelled=train_raw, label_horizon_days=horizon, past_repeat_smoothing=past_repeat_smoothing)
         y_train = train_raw.set_index("ID")[TARGET].loc[X_train.index].astype(int)
         y_val = val_raw.set_index("ID")[TARGET].loc[X_val.index].astype(int)
-        folds.append(Fold(X_train, y_train, X_val, y_val))
+        params = selector_fit_params(train_raw, cv_config, customers, features, past_repeat_smoothing,
+                                     selection, preprocessing)
+        folds.append(Fold(X_train, y_train, X_val, y_val, params))
     return folds
 
 

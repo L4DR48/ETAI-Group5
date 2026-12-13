@@ -91,7 +91,8 @@ def fit_predict_folds(pipeline, folds):
     probabilities on its training rows and on its validation rows (pandas Series by ID)."""
     probabilities = []
     for fold in folds:
-        model = clone(pipeline).fit(fold.X_train, fold.y_train)
+        params = fold.fit_params if "select" in pipeline.named_steps else {}
+        model = clone(pipeline).fit(fold.X_train, fold.y_train, **params)
         probabilities.append((pd.Series(model.predict_proba(fold.X_train)[:, 1], index=fold.X_train.index),
                               pd.Series(model.predict_proba(fold.X_val)[:, 1], index=fold.X_val.index)))
     return probabilities
@@ -163,6 +164,19 @@ def cv_report(fold_scores: pd.DataFrame, metrics: list, selection_metric: str, t
         f"\n{selection_metric}: train-validation gap mean = {fold_scores['gap'].mean():+.3f}",
     ]
     return "\n".join(lines)
+
+
+def errors_by_history(y_true, oof_proba, thresholds, prior_count):
+    """Audit the outer predictions using the decision threshold of each fold."""
+    truth = y_true.loc[oof_proba.index].eq(1)
+    predicted = oof_proba.ge(thresholds.loc[oof_proba.index])
+    groups = pd.cut(prior_count.loc[oof_proba.index], [-1, 1, 19, 49, np.inf],
+                    labels=["0-1", "2-19", "20-49", "50+"])
+    rows = pd.DataFrame({"purchases": 1, "errors": truth.ne(predicted),
+                         "missed_returns": truth & ~predicted, "false_alarms": ~truth & predicted})
+    summary = rows.groupby(groups.rename("prior purchases"), observed=True, dropna=False).sum()
+    summary["error_rate"] = summary["errors"] / summary["purchases"]
+    return summary
 
 
 def oof_classification_report(y_true, oof_proba, threshold=0.5) -> str:
