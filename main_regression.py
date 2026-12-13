@@ -3,21 +3,8 @@ Training for the regression task: how much will a customer who buys again spend 
 
 Run with:
     python main_regression.py                 (or: python main_regression.py other_config.yaml)
-
-It reads the `regression:` section of config.yaml, so another model, target scale or search space needs
-no code change. The classifier is trained by main.py; this script does not touch it.
-
-raw train.csv -> the same time-based folds as the classifier (src/validation.py), restricted to the
-returners with a known spend (the rows without one stay as purchase history)
--> no-model floor and the configured pipeline, scored on those folds (RMSE, MAE, R2 in EUR)
--> optional tuning (Optuna, nested CV for the honest estimate)
--> final pipeline refit on all returners with a known spend, saved for the client interface
--> report in results/regression/ and a row in the regression scoreboard.
-
-Coherence with the classifier: this model says how much a customer spends IF they come back. Which
-customers come back is decided by the classifier's saved threshold (predict.py, src/client.py), so the
-spend is only reported for the predicted returners.
 """
+
 import os
 import shutil
 import sys
@@ -135,7 +122,7 @@ def main():
                    + "\n\nChosen hyperparameters (final model):\n" + "\n".join(f"  {line}" for line in chosen))
 
     print(f"\nAll metrics ({'tuned model, nested CV' if tuning_enabled else 'default hyperparameters'}, "
-          f"mean ± std over the folds; EUR except r2)")
+          f"mean ± std over the folds; EUR except rmse_log and r2)")
     for name in metrics:
         print(f"  {name:<12s} {final_scores[name].mean():>10,.3f} ± {final_scores[name].std(ddof=1):,.3f}")
     truth = validation_targets(folds, oof.index)
