@@ -226,8 +226,18 @@ tuning:
       model__l2_leaf_reg: {type: float, low: 1.0, high: 30.0, log: true}
 
 regression:                                          
-  preprocessing: {}
-  log_target: true
+  # Spend columns kept in EUR: no log1p and no capping on the money columns (the big customers are the ones the
+  # error is made of, so squeezing them hides what RMSE measures). The counts and gaps keep their log1p.
+  # Remove this block (preprocessing: {}) to go back to the classifier's settings.
+  preprocessing:
+    cap_quantiles: null
+    log1p_columns: ["days_since_previous_purchase", "prior_purchase_count", "prior_mean_gap_days",
+                    "prior_std_gap_days", "purchase_count_30d", "purchase_count_90d", "purchase_count_180d",
+                    "purchase_count_365d", "gap_ratio"]
+  log_target: false
+  # Second floor next to the mean spend: "the next 90 days spend a quarter of the last 365 days", spend_365d / 4.
+  # A model that does not beat this one line is not worth its complexity (the report says whether it does).
+  rule: {column: "spend_365d", divisor: 4}
   metrics: ["rmse", "mae", "r2"]   # all but r2 in EUR
   selection_metric: "rmse"              
   model:
