@@ -1,24 +1,18 @@
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
-from sklearn.metrics import mean_absolute_error, mean_squared_error, median_absolute_error, r2_score
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 
 def _rmse(y_true, y_pred):
     return float(np.sqrt(mean_squared_error(y_true, y_pred)))
 
 
-def _rmse_log(y_true, y_pred):
-    return _rmse(np.log1p(y_true), np.log1p(np.clip(y_pred, 0, None)))
-
-
-# Every metric: (function, higher is better). All in EUR except rmse_log.
+# Every metric: (function, higher is better). All in EUR (r2 has no unit).
 METRICS = {
     "rmse": (_rmse, False),
     "mae": (mean_absolute_error, False),
     "r2": (r2_score, True),
-    "median_ae": (median_absolute_error, False),
-    "rmse_log": (_rmse_log, False),
 }
 
 

@@ -228,7 +228,7 @@ tuning:
 regression:                                          
   preprocessing: {}
   log_target: true
-  metrics: ["rmse", "mae", "r2", "median_ae", "rmse_log"]   #
+  metrics: ["rmse", "mae", "r2"]   # all but r2 in EUR
   selection_metric: "rmse"              
   model:
     type: "random_forest"               # dummy | ridge | elastic_net | decision_tree | random_forest | extra_trees | gradient_boosting | hist_gradient_boosting | xgboost
@@ -295,6 +295,7 @@ regression:
 output:
   regression_scoreboard: "results/runs_regression.csv"
   regression_results_dir: "results/regression"
+  regression_predictions_path: "submissions/regression_predictions.csv"   # ID, repeat_purchase_90d, spend_next_90d (predicted returners only)
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   model_path: "models/model.joblib"                 # the final fitted pipeline, used by predict.py (overwritten each run)
   submission_path: "submissions/submission.csv"   # ID, repeat_purchase_90d (sample_submission.csv format)
