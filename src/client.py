@@ -379,6 +379,15 @@ def predict_batch(df, artifacts, one_by_one=False):
     return _predict_rows(rows, artifacts)
 
 
+def regression_predictions(result):
+    """Generate the regression predictions for the returners."""
+    if result["spend"].isna().any():
+        raise ValueError("No spend for some rows: the regression model is missing (run main_regression.py).")
+    returners = result[result["decision"]]
+    return pd.DataFrame({"ID": returners["ID"].to_numpy(), TARGET: 1,
+                         SPEND: returners["spend"].round(2).to_numpy()})
+
+
 # --- Context for the app -----------------------------------------------------------------------
 
 def customer_purchases(customer_id, purchase_date, history):

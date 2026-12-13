@@ -1,0 +1,188 @@
+"""
+Training for the regression task: how much will a customer who buys again spend in the next 90 days?
+
+Run with:
+    python main_regression.py                 (or: python main_regression.py other_config.yaml)
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+from datetime import datetime
+
+import joblib
+
+from main import load_config, model_features
+from src.cleaning import predictors
+from src.data import load_data
+from src.evaluate_regression import (cv_report, errors_by_spend, evaluate_folds, to_model_scale,
+                                     validation_targets)
+from src.model import (build_pipeline, describe_params, model_label, model_params_text, model_search_space,
+                       selection_label, selection_search_space)
+from src.results import save_regression_run, save_scores
+from src.validation import (build_folds, describe_folds, inner_folds, prepare_raw, regression_folds,
+                            selector_fit_params, spend_targets)
+
+
+def describe_regression_folds(folds):
+    """One line per fold: the returners with a known spend used to train and to validate."""
+    return "\n".join(f"  fold {number}: train {len(fold.y_train):>5,} returners (mean spend {fold.y_train.mean():,.0f} EUR)"
+                     f"   validation {len(fold.y_val):>5,} returners (mean spend {fold.y_val.mean():,.0f} EUR)"
+                     for number, fold in enumerate(folds, start=1))
+
+
+def main():
+    config_path = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
+    config = load_config(config_path)
+    regression = config["regression"]
+    # Shared preprocessing settings, with the regression's own overrides on top
+    preprocessing = {**config["preprocessing"], **(regression.get("preprocessing") or {})}
+
+    run = datetime.now().strftime("%Y%m%d_%H%M%S")
+    model_config = regression["model"]
+    model_type = model_label(model_config)
+    log_target = bool(regression.get("log_target", False))
+    features = model_features({**config, "preprocessing": preprocessing})
+    cv_config = config["cv"]
+    metrics, selection_metric = regression["metrics"], regression["selection_metric"]
+    if selection_metric not in metrics:
+        raise ValueError(f"regression.selection_metric ({selection_metric}) must be one of regression.metrics")
+    selection_config = regression.get("feature_selection") or {}
+    selection_enabled = selection_config.get("enabled", False)
+    tuning_config = regression.get("tuning") or {}
+    # A model without hyperparameters (linear_regression, dummy) has nothing to tune: tuning is skipped for it
+    search_space = (model_search_space(model_config, tuning_config.get("search_spaces") or {})
+                    if tuning_config.get("enabled", False) else {})
+    if selection_enabled and tuning_config.get("enabled", False):
+        search_space.update(selection_search_space(selection_config))
+    tuning_enabled = bool(search_space)
+
+    customers = load_data(config["data"]["customers_path"])
+    raw = prepare_raw(load_data(config["data"]["train_path"]))
+    smoothing = preprocessing.get("past_repeat_smoothing", 5)
+    selection_args = (selection_config, preprocessing)
+    spend = spend_targets(raw)
+    class_folds = build_folds(raw, cv_config, customers, features, smoothing, *selection_args)
+    folds = regression_folds(class_folds, spend)
+
+    print(f"Model: {model_type}   |   selection metric: {selection_metric} (lower is better)   |   target: "
+          f"{'log1p(spend), back to EUR' if log_target else 'spend in EUR'}   |   feature selection: "
+          f"{selection_config.get('method', 'vote') if selection_enabled else 'off'}")
+    print(f"Data:  {len(raw)} training rows, {int(spend.notna().sum())} returners with a known spend, "
+          f"{cv_config['n_splits']} time-based folds ({cv_config['label_horizon_days']}-day label gap)")
+    print(describe_regression_folds(folds))
+    report = ("Time-based folds (classification rows):\n" + describe_folds(class_folds, raw)
+              + "\n\nTime-based folds of the spend model (returners with a known spend):\n"
+              + describe_regression_folds(folds) + "\n\n")
+
+    cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
+    pipeline = build_pipeline(preprocessing, model_config, selection_config, memory=cache_dir, task="regression")
+
+    # No-model floor: the mean spend for everyone, same folds
+    floor_pipeline = build_pipeline(preprocessing, {"type": "dummy", "params": {"strategy": "mean"}}, task="regression")
+    floor_scores, _ = evaluate_folds(floor_pipeline, folds, metrics, selection_metric, log_target=False)
+    floor = floor_scores["validation"].mean()
+
+    fold_scores, oof = evaluate_folds(pipeline, folds, metrics, selection_metric, log_target)
+    untuned = fold_scores["validation"].mean()
+    print("\nDefault hyperparameters (config.yaml)")
+    print(f"  {selection_metric}: {untuned:,.1f} ± {fold_scores['validation'].std(ddof=1):,.1f} EUR   "
+          f"train-validation gap: {fold_scores['gap'].mean():+,.1f}   no-model floor: {floor:,.1f}")
+    report += (f"Hyperparameters from config.yaml: {model_params_text(model_config)}\n\n"
+               + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
+               + f"\n\nNo-model floor (the mean spend for everyone, same folds): {selection_metric} = {floor:,.3f}")
+    final_scores = fold_scores
+
+    if tuning_enabled:
+        n_trials, tuning_seed = tuning_config["n_trials"], tuning_config["random_state"]
+
+        import optuna        # only needed when tuning
+        from src.tuning_regression import nested_cross_validate, tune_pipeline, tuning_report
+        optuna.logging.set_verbosity(optuna.logging.WARNING)
+
+        # Honest estimate on the same outer folds: each outer fold tunes on folds made of its own training rows only
+        print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
+        nested_inner = [regression_folds(inner, spend)
+                        for inner in inner_folds(raw, cv_config, tuning_config["n_splits"], customers, features,
+                                                 smoothing, *selection_args)]
+        final_scores, oof = nested_cross_validate(pipeline, folds, nested_inner, metrics, selection_metric,
+                                                  search_space, n_trials, tuning_seed, log_target)
+        print(f"  {selection_metric}: {final_scores['validation'].mean():,.1f} ± "
+              f"{final_scores['validation'].std(ddof=1):,.1f} EUR   (honest estimate of the tuned model)")
+        report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
+                                     "Nested cross-validation (the tuning procedure, estimated honestly)")
+
+        # What is kept: the same procedure once, on the folds of all the training rows
+        pipeline, study = tune_pipeline(pipeline, folds, selection_metric, search_space, n_trials, tuning_seed,
+                                        log_target)
+        chosen = describe_params(study.best_params, model_config)
+        print("  Chosen hyperparameters:")
+        for line in chosen:
+            print(f"    {line}")
+        report += ("\n\n" + tuning_report(study, final_scores, selection_metric)
+                   + "\n\nChosen hyperparameters (final model):\n" + "\n".join(f"  {line}" for line in chosen))
+
+    print(f"\nAll metrics ({'tuned model, nested CV' if tuning_enabled else 'default hyperparameters'}, "
+          f"mean ± std over the folds; EUR except r2)")
+    for name in metrics:
+        print(f"  {name:<12s} {final_scores[name].mean():>10,.3f} ± {final_scores[name].std(ddof=1):,.3f}")
+    truth = validation_targets(folds, oof.index)
+    report += ("\n\nValidation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):\n"
+               + errors_by_spend(truth, oof).to_string(float_format=lambda v: f"{v:,.1f}"))
+
+    # Final model: every training row cleaned as in training, restricted to the returners with a known spend
+    X_all = predictors(raw, is_train=True, history=raw, lookup=customers, features=features,
+                       label_horizon_days=cv_config["label_horizon_days"], past_repeat_smoothing=smoothing)
+    y_all = spend.reindex(X_all.index)
+    known = y_all.notna().to_numpy()
+    X_all, y_all = X_all[known], y_all[known]
+    fit_params = selector_fit_params(raw, cv_config, customers, features, smoothing, *selection_args)
+    pipeline.fit(X_all, to_model_scale(y_all, log_target), **fit_params)
+    refit = f"Final model: {model_type} refit on all {len(X_all)} returners with a known spend."
+    if selection_enabled:
+        all_features = pipeline.named_steps["prep"].get_feature_names_out()
+        kept = pipeline.named_steps["select"].get_feature_names_out(all_features)
+        refit += f"\nFeatures kept: {len(kept)} of {len(all_features)}: {', '.join(kept)}"
+    report += "\n\n" + refit + "\n"
+
+    row = {"run": run, "data": config["data"]["train_path"], "model": model_type, "tuned": tuning_enabled,
+           "log_target": log_target, "scaler": preprocessing["scaler"],
+           "imputer": preprocessing.get("imputation", {}).get("numeric_strategy", "median"),
+           "feature_selection": selection_label(pipeline.named_steps["select"]) if selection_enabled else "off",
+           "params": model_params_text(model_config), "tuned_params": str(study.best_params) if tuning_enabled else "",
+           "metric": selection_metric, "mean": final_scores["validation"].mean(),
+           "std": final_scores["validation"].std(ddof=1),
+           "mae": final_scores["mae"].mean() if "mae" in final_scores else None,
+           "r2": final_scores["r2"].mean() if "r2" in final_scores else None,
+           "untuned": untuned, "floor": floor,
+           **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
+    output = config.get("output", {})
+    runs = save_scores(output.get("regression_scoreboard", "results/runs_regression.csv"), row)
+    same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
+    board = (same.sort_values("mean")
+             [["run", "model", "tuned", "log_target", "feature_selection", "mean", "std", "mae", "r2", "untuned", "floor"]]
+             .rename(columns={"mean": selection_metric})
+             .to_string(index=False, float_format=lambda v: f"{v:,.3f}"))
+    print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
+    report += f"\nScoreboard:\n{board}\n"
+
+    shutil.rmtree(cache_dir, ignore_errors=True)
+    path = save_regression_run(output.get("regression_results_dir", "results/regression"), run, config, report)
+
+    # What the client interface loads (client.regression_model_path): the fitted pipeline and what it needs
+    model_path = (config.get("client") or {}).get("regression_model_path", "models/regression.joblib")
+    os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
+    pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
+    joblib.dump({"pipeline": pipeline, "features": features, "log_target": log_target, "run": run,
+                 "metrics": {"RMSE": float(final_scores["rmse"].mean()) if "rmse" in final_scores else None,
+                             "MAE": float(final_scores["mae"].mean()) if "mae" in final_scores else None,
+                             "R2": float(final_scores["r2"].mean()) if "r2" in final_scores else None}},
+                model_path)
+
+    print(f"\n{refit}\nFull report (per-fold tables, tuning, errors by spend): {path}"
+          f"\nModel saved for the client interface: {model_path}")
+
+
+if __name__ == "__main__":
+    main()
