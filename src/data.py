@@ -779,6 +779,7 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
 
     # spend_pace_ratio: spend of the last 90 days / a quarter of the last 365 days' spend (1 = the customer's
     # usual pace, > 1 = spending faster lately).
+    # Tried for the spend model and NOT used in the final one
     out["spend_pace_ratio"] = (data["spend_90d"] + 1) / (data["spend_365d"] / 4 + 1)
 
     # purchase_month: month of the purchase, 1-12 (notebook 02 found a month effect)

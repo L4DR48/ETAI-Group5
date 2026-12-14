@@ -231,7 +231,7 @@ regression:
   #preprocessing: {} for switching off the classifier's shared preprocessing settings.
 
   preprocessing:
-    engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "spend_pace_ratio"]
+    engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate"]
     cap_quantiles: null
     log1p_columns: ["days_since_previous_purchase", "prior_purchase_count", "prior_mean_gap_days",
                     "prior_std_gap_days", "purchase_count_30d", "purchase_count_90d", "purchase_count_180d",
