@@ -50,26 +50,36 @@ python main.py
 
 That's it -- activate, then run. If you don't see `(venv)` at the start of your prompt, the environment isn't active and `python main.py` may use the wrong Python (or fail to find a package) entirely.
 
-## Running the pipeline
+## Reproducing the V13 repurchase classifier
 
-With the environment active (see above), from the project's root
-folder, on any OS:
+With the environment active, run both commands from the project root.
+
 ```bash
 python main.py
+python predict.py
 ```
 
-This loads `config.yaml`, loads and preprocesses the data, trains the model, and prints:
-- **train accuracy and test accuracy, side by side.** Comparing the two is how you catch overfitting: if the model looks much better on the data it was trained on than on data it's never seen, it has memorised rather than learned something that generalises. 
-- a classification report on the test set
-- a false-positive-rate-by-race comparison between our model and
-  COMPAS's own score
+`main.py` reads `config.yaml`, evaluates the classifier, then fits it on all 6,469
+training purchases. It writes the model and its threshold to `models/model.joblib`,
+records the run in `results/runs.csv` and saves a detailed report in `results/`.
+`predict.py` loads that model and writes `submissions/ATI_Group_05_Version13.csv`.
+Change `output.submission_path` before exporting a different version.
 
-All of this is also saved to a timestamped file in `results/` (e.g.`results/run_20260916_143012.txt`), so it doesn't just scroll past in your terminal -- open it later, or change something in `config.yaml` (like the model type) and compare the new file to the last one.
-`results/` is created automatically the first time you run the
-pipeline, and isn't tracked in git (see `.gitignore`) since it's
-generated output, not source.
+V13 fixes the balanced Random Forest at 200 trees, depth 19, at least 10 samples per
+leaf, square-root feature sampling and seed 42. Optuna and feature selection are off.
+The calendar features encode weekday and month as categories. The seasonal cosine
+has three peaks per year, starting on day 22. Customer alignment averages the cosine
+of the phase difference from earlier purchases, including one neutral observation.
+Cost divided by positive net sales gives the cost fraction, with zero for missing or
+undefined ratios. The spend model retains its original features and history policy.
 
-You're free to improve on this structure or restructure it entirely -- what matters is that your project stays runnable end-to-end with a single command, and that each piece (data, preprocessing, model, evaluation) stays easy to find and change independently.
+For each of three chronological validation periods, the classifier uses only training
+purchases more than 90 days before that period. Three earlier folds within that
+training window select the F1 threshold. On the supplied data these thresholds are
+0.32, 0.36 and 0.40, giving mean validation F1 **0.76481**. Pooling the out-of-fold
+training probabilities selects **0.42** for the final model. Each test purchase uses
+its own row, training history and the customer table. V13 predicts 720 positives
+among 986 purchases.
 
 ## Client interface
 

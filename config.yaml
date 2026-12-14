@@ -14,12 +14,10 @@ cv:
   # purchases, validate on the next block. Random folds would train on a customer's future.
   n_splits: 3
   initial_train_fraction: 0.6           # first fold trains on the earliest 60% of the rows
-  # Labels of the last 90 days before a validation block look into that block, so those rows are not
-  # training examples. Their purchase itself (date, amounts, categories) is already known, so it can
-  # still serve as purchase history when cleaning the validation rows (targets dropped). The real split
-  # does the same: test.csv starts 98 days after the last train purchase.
+  # V13 excludes the gap purchases from training and repair history. The first test
+  # purchase is 98 days after the last training purchase.
   label_horizon_days: 90
-  gap_rows_as_history: true
+  gap_rows_as_history: false
   metrics: ["accuracy", "balanced_accuracy", "precision", "recall", "f1", "fbeta_2", "roc_auc", "average_precision"]
   selection_metric: "f1"                # the Kaggle competition scores F1 (positive class: repeat_purchase_90d = 1)
   imputation_strategies: [median, mean, knn, iterative, random_forest]   # compared in notebook 04, Section 4
@@ -51,11 +49,13 @@ preprocessing:
     "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d"
   ]
   # Built by add_candidate_features (notebook 03). Originally: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "past_labels_known", "spend_trend", "count_trend", "purchase_month"]
-  engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate"]
+  engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate",
+                        "alignment", "peak_distance", "cost_fraction"]
   past_repeat_smoothing: 5                            # past_repeat_rate = (repeats + prior * m) / (n + m)
   # Originally: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
   categorical_features: ["payment_type", "salesperson", "commercial_zone",
-                         "transport_method", "warehouse", "document_series"]
+                         "transport_method", "warehouse", "document_series",
+                         "purchase_weekday", "purchase_month_category"]
 
   # Near-duplicates (|Spearman| > 0.95 in train). Originally: ["Total Liquido", "Total Bruto", "spend_30d"]
   drop_correlated: ["spend_30d"]
@@ -128,7 +128,9 @@ feature_selection:                                    # class 08, Section 6
 
 model:
   type: "random_forest"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest" | "xgboost" | "extra_trees" | "mlp" | "catboost" | "voting" (see below)
-  params: {n_estimators: 200, random_state: 42, n_jobs: -1, class_weight: balanced}
+  # V13 keeps the forest fixed. The F1 threshold is estimated again on each run.
+  params: {n_estimators: 200, max_depth: 19, min_samples_leaf: 10, max_features: sqrt,
+           random_state: 42, n_jobs: 5, class_weight: balanced}
   # logistic_regression:    {max_iter: 2000, class_weight: balanced}
   # naive_bayes:            {}
   # decision_tree:          {random_state: 42, class_weight: balanced}
@@ -157,9 +159,9 @@ model:
   # weights: [1, 1]
 
 tuning:
-  enabled: true
+  enabled: false                                     # V13 uses the fixed parameters above
   n_trials: 50                                       # 100 trials gave the same F1 (0.762)
-  n_splits: 3                                        # inner folds that score each candidate (same type as cv)
+  n_splits: 3                                        # inner folds for threshold selection and optional tuning
   random_state: 42                                  # seeds the sampler and those folds
   # Keys are Pipeline parameter names. Types: int / float (low, high, log) or categorical (choices).
   # Ensembles take minutes per run: use a small n_trials while testing.
@@ -230,8 +232,12 @@ regression:
   # error is made of, so squeezing them hides what RMSE measures). The counts and gaps keep their log1p.
   #preprocessing: {} for switching off the classifier's shared preprocessing settings.
 
+  # Keep the existing spend model's inputs and treatment of unlabelled gap history.
+  cv: {gap_rows_as_history: true}
   preprocessing:
     engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "spend_pace_ratio"]
+    categorical_features: ["payment_type", "salesperson", "commercial_zone",
+                           "transport_method", "warehouse", "document_series"]
     cap_quantiles: null
     log1p_columns: ["days_since_previous_purchase", "prior_purchase_count", "prior_mean_gap_days",
                     "prior_std_gap_days", "purchase_count_30d", "purchase_count_90d", "purchase_count_180d",
@@ -311,7 +317,7 @@ output:
   regression_predictions_path: "submissions/regression_predictions.csv"   # ID, repeat_purchase_90d, spend_next_90d (predicted returners only)
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   model_path: "models/model.joblib"                 # the final fitted pipeline, used by predict.py (overwritten each run)
-  submission_path: "submissions/submission.csv"   # ID, repeat_purchase_90d (sample_submission.csv format)
+  submission_path: "submissions/ATI_Group_05_Version13.csv"   # ID, repeat_purchase_90d
   scoreboard: "results/runs.csv"   # one row per run; delete it when the data, cleaning or folds change
 
 client:                                             # the client interface (streamlit run app.py; logic in src/client.py)
