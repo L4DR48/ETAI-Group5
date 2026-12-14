@@ -311,6 +311,26 @@ regression:
         model__reg_lambda: {type: float, low: 0.01, high: 10.0, log: true}
         model__reg_alpha: {type: float, low: 0.001, high: 10.0, log: true}
 
+explain:                                            # class 14 (src/explain.py): plots in results/explain_<run>/
+  enabled: true
+  scoring: "roc_auc"                                # permutation importance metric: threshold-free (F1 depends on the threshold)
+  n_repeats: 5                                      # permutation importance: shuffles per column and fold
+  n_rows: 300                                       # test.csv rows SHAP explains for the global plots (~0.1 s each)
+  n_background: 50                                  # rows that define "an average purchase" for SHAP (cost grows with it)
+  lime_num_features: 5                              # features LIME's local linear model may use
+  lime_num_samples: 5000                            # fake purchases LIME samples around each one
+  random_state: 42
+  ids: []                                           # test.csv IDs to explain; empty = one high and one low probability
+  # Correlated columns, also shuffled together: shuffling one alone understates it (the model
+  # falls back on its neighbours). Reported as "group: <name>" in the permutation importance.
+  groups:
+    purchase_counts: ["prior_purchase_count", "purchase_count_30d", "purchase_count_90d",
+                      "purchase_count_180d", "purchase_count_365d"]
+    spend_history: ["prior_total_spend", "spend_90d", "spend_180d", "spend_365d"]
+    purchase_values: ["prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value",
+                      "prior_max_purchase_value"]
+    recency: ["days_since_previous_purchase", "prior_mean_gap_days", "prior_std_gap_days", "gap_ratio"]
+
 output:
   regression_scoreboard: "results/runs_regression.csv"
   regression_results_dir: "results/regression"
