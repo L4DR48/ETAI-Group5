@@ -16,7 +16,7 @@ import joblib
 from main import load_config, model_features
 from src.cleaning import predictors
 from src.data import load_data
-from src.evaluate_regression import (cv_report, errors_by_spend, evaluate_folds, rule_scores, to_model_scale,
+from src.evaluate_regression import (cv_report, errors_by_spend, evaluate_folds, mean_scores, rule_scores, to_model_scale,
                                      validation_targets)
 from src.model import (build_pipeline, describe_params, model_label, model_params_text, model_search_space,
                        selection_label, selection_search_space)
@@ -52,14 +52,15 @@ def main():
     model_type = model_label(model_config)
     log_target = bool(regression.get("log_target", False))
     features = model_features({**config, "preprocessing": preprocessing})
-    cv_config = config["cv"]
+    cv_config = {**config["cv"], **(regression.get("cv") or {})}
+    config["cv"] = cv_config  # report the same history policy used to build the spend folds
     metrics, selection_metric = regression["metrics"], regression["selection_metric"]
     if selection_metric not in metrics:
         raise ValueError(f"regression.selection_metric ({selection_metric}) must be one of regression.metrics")
     selection_config = regression.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
     tuning_config = regression.get("tuning") or {}
-    # A model without hyperparameters (linear_regression, dummy) has nothing to tune: tuning is skipped for it
+    # A model without hyperparameters (linear_regression) has nothing to tune: tuning is skipped for it
     search_space = (model_search_space(model_config, tuning_config.get("search_spaces") or {})
                     if tuning_config.get("enabled", False) else {})
     if selection_enabled and tuning_config.get("enabled", False):
@@ -88,8 +89,7 @@ def main():
     pipeline = build_pipeline(preprocessing, model_config, selection_config, memory=cache_dir, task="regression")
 
     # No-model floor: the mean spend for everyone, same folds
-    floor_pipeline = build_pipeline(preprocessing, {"type": "dummy", "params": {"strategy": "mean"}}, task="regression")
-    floor_scores, _ = evaluate_folds(floor_pipeline, folds, metrics, selection_metric, log_target=False)
+    floor_scores = mean_scores(folds, metrics, selection_metric)
     floor = floor_scores["validation"].mean()
 
     # Second floor: the rule "next 90 days = spend_365d / 4" (regression.rule), same folds
@@ -179,6 +179,7 @@ def main():
            "mae": final_scores["mae"].mean() if "mae" in final_scores else None,
            "r2": final_scores["r2"].mean() if "r2" in final_scores else None,
            "spend_log_cap": spend_log_cap(preprocessing),
+           "engineered": ",".join(preprocessing.get("engineered_features") or []),
            "untuned": untuned, "floor": floor, "rule": rule,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
     output = config.get("output", {})

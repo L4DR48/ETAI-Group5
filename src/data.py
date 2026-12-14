@@ -743,12 +743,46 @@ def past_repeat_features(data, labelled, label_horizon_days=90, smoothing=5):
     return pd.DataFrame({"past_labels_known": n.astype(int), "past_repeat_rate": rate}, index=data.index)
 
 
+def _cycle_angle(dates):
+    """Three sales cycles per year, with the first peak on day 22."""
+    return 6 * np.pi * (dates.dt.dayofyear.to_numpy() - 22) / 365.25
+
+
+def purchase_alignment(data, history, label_horizon_days=90):
+    """Mean cosine similarity to the customer's earlier purchase dates, shrunk toward zero.
+
+    Only training dates strictly before the cutoff count. One extra neutral observation
+    in the denominator gives a first purchase zero alignment and limits sparse histories.
+    """
+    result = np.zeros(len(data))
+    if history is None or history.empty:
+        return result
+    past = history.loc[history["customer_id"].isin(data["customer_id"]),
+                       ["customer_id", "purchase_date"]].dropna().copy()
+    past["purchase_date"] = pd.to_datetime(past["purchase_date"])
+    past = past.sort_values("purchase_date")
+    dates = pd.to_datetime(data["purchase_date"])
+    cutoffs = (dates - pd.Timedelta(days=label_horizon_days)).to_numpy()
+    angle = _cycle_angle(dates)
+    positions = data.groupby("customer_id").indices
+    for customer, group in past.groupby("customer_id"):
+        idx = positions[customer]
+        previous = group["purchase_date"]
+        n = np.searchsorted(previous.to_numpy(), cutoffs[idx], side="left")
+        # cos(a - b) = cos(a) cos(b) + sin(a) sin(b). Prefix sums avoid a row per pair.
+        phi = _cycle_angle(previous)
+        c = np.r_[0.0, np.cumsum(np.cos(phi))][n] / (n + 1)
+        s = np.r_[0.0, np.cumsum(np.sin(phi))][n] / (n + 1)
+        result[idx] = c * np.cos(angle[idx]) + s * np.sin(angle[idx])
+    return result
+
+
 def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90, past_repeat_smoothing=5):
     """Build the engineered features. config.yaml determines which are model inputs.
 
-    Everything uses only the row itself and the customer table, except past_repeat_rate and
-    past_labels_known, which also use `labelled`: purchases with known labels (default: `data`
-    itself, when it has the target, i.e. training rows). Without labels they are NaN.
+    The training history (`labelled`) supplies purchase dates for alignment and completed
+    outcomes for past_repeat_rate and past_labels_known. Training rows default to their
+    own history. All other features use the current row and the customer table only.
     It works the same on train, test and one new purchase. Rows are never added, removed or reordered."""
     out = data.copy()
 
@@ -777,8 +811,14 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     out["spend_trend"] = data["spend_90d"] - (data["spend_180d"] - data["spend_90d"])
     out["count_trend"] = data["purchase_count_90d"] - (data["purchase_count_180d"] - data["purchase_count_90d"])
 
+    # spend_pace_ratio: spend of the last 90 days / a quarter of the last 365 days' spend (1 = the customer's
+    # usual pace, > 1 = spending faster lately).
+    # Tried for the spend model and NOT used in the final one
+    out["spend_pace_ratio"] = (data["spend_90d"] + 1) / (data["spend_365d"] / 4 + 1)
+
     # purchase_month: month of the purchase, 1-12 (notebook 02 found a month effect)
-    out["purchase_month"] = pd.to_datetime(data["purchase_date"]).dt.month
+    dates = pd.to_datetime(data["purchase_date"])
+    out["purchase_month"] = dates.dt.month
 
     # past_repeat_rate / past_labels_known: the customer's own repeat rate, from labels already known
     if labelled is None and LABEL in data.columns:
@@ -790,6 +830,14 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
         past = past_repeat_features(data, labelled, label_horizon_days, past_repeat_smoothing)
         out["past_labels_known"] = past["past_labels_known"]
         out["past_repeat_rate"] = past["past_repeat_rate"]
+
+    # V13 treats weekdays (Monday = 0) and months as categories. The cosine is
+    # 1 at the seasonal peak and -1 halfway between successive peaks.
+    out["purchase_weekday"] = dates.dt.dayofweek.astype("Int8").astype("string")
+    out["purchase_month_category"] = dates.dt.month.astype("Int8").astype("string")
+    out["alignment"] = purchase_alignment(data, labelled, label_horizon_days)
+    out["peak_distance"] = np.cos(_cycle_angle(dates))
+    out["cost_fraction"] = data["Custo"].div(net).fillna(0)
 
     return out
 

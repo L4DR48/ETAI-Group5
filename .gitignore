@@ -227,7 +227,9 @@ data/processed/
 .DS_Store
 # run reports stay local, but the scoreboard is shared
 results/*
+!results/runs_regression.csv
 !results/runs.csv
+!results/regression/
 models/*
 !models/oof_predictions.csv
 predictions.csv

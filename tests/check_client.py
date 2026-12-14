@@ -110,11 +110,14 @@ print(f"   all of test.csv in one call: {len(full)} rows | same as predict.py: p
       f"{np.array_equal(full['decision'].astype(int), reference['repeat_purchase_90d'])}")
 print(full.head(3).to_string(index=False))
 
-print("\ne) explain_purchase: None without src/explain.py; with a stand-in, contributions summed per variable")
+print("\ne) explain_purchase with src/explain.py; with a stand-in, contributions summed per variable")
 row = predict_one(returning, artifacts)["row"]
-print(f"   without src/explain.py: {explain_purchase(row, artifacts)}")
+real = explain_purchase(row, artifacts)
+print(f"   src/explain.py: base {real['base_value']:.3f} + contributions = {real['prediction']:.3f} "
+      f"(model: {predict_one(returning, artifacts)['probability']:.3f}) | top: {real['contributions']['sentence'].iloc[0]}")
+saved = sys.modules.pop("src.explain", None)
 fake = types.ModuleType("src.explain")                                  # stand-in: 0.01 per preprocessor column
-fake.shap_contributions = lambda pipeline, X: pd.Series(0.01, index=pipeline[:-1].get_feature_names_out())
+fake.shap_contributions = lambda pipeline, X, background=None: pd.Series(0.01, index=pipeline[:-1].get_feature_names_out())
 sys.modules["src.explain"] = fake
 import src
 src.explain = fake
@@ -125,6 +128,8 @@ print(f"   {n_columns} preprocessor columns -> {len(explanation)} variables (mod
       f"{explanation.set_index('feature').loc['payment_type', 'contribution']:.2f} | "
       f"sentence: {explanation['sentence'].iloc[0]}")
 del sys.modules["src.explain"], src.explain
+if saved is not None:
+    sys.modules["src.explain"] = src.explain = saved
 
 print("\nf) app.py with streamlit's AppTest: start, load an example, predict, open the other pages")
 from streamlit.testing.v1 import AppTest

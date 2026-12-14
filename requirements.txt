@@ -17,3 +17,8 @@ ipykernel==7.4.0
 
 # Client interface (app.py)
 streamlit>=1.40
+
+# Explanations (src/explain.py)
+shap>=0.46
+lime>=0.2.0.1
+matplotlib>=3.8

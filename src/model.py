@@ -3,9 +3,9 @@ ProbeSelector) -> classifier."""
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, ClassifierMixin
-from sklearn.dummy import DummyClassifier, DummyRegressor
+from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import (
-    AdaBoostClassifier, AdaBoostRegressor, BaggingClassifier, ExtraTreesClassifier, GradientBoostingClassifier,
+    AdaBoostClassifier, BaggingClassifier, ExtraTreesClassifier, GradientBoostingClassifier,
     GradientBoostingRegressor, HistGradientBoostingClassifier, HistGradientBoostingRegressor, RandomForestClassifier,
     RandomForestRegressor, VotingClassifier,
 )
@@ -13,14 +13,13 @@ from sklearn.feature_selection import (
     RFECV, SelectFdr, SelectFromModel, SelectorMixin, f_classif, f_regression, mutual_info_classif,
     mutual_info_regression,
 )
-from sklearn.linear_model import ElasticNet, Lasso, LinearRegression, LogisticRegression, Ridge
+from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression, Ridge
 from sklearn.metrics import roc_auc_score
 from sklearn.naive_bayes import GaussianNB
-from sklearn.neighbors import KNeighborsRegressor
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.random_projection import GaussianRandomProjection
-from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from sklearn.tree import DecisionTreeClassifier
 
 from src.preprocessing import build_preprocessor
 
@@ -363,21 +362,10 @@ def _xgboost_regressor(**params):
     return XGBRegressor(**params)
 
 
-def _adaboost_regressor(max_depth=3, **params):
-    """AdaBoost over regression trees of depth `max_depth` (scikit-learn's own default is 3)."""
-    return AdaBoostRegressor(estimator=DecisionTreeRegressor(max_depth=max_depth), **params)
-
-
 REGRESSORS = {
-    "dummy": DummyRegressor,
     "linear_regression": LinearRegression,
     "ridge": Ridge,
-    "elastic_net": ElasticNet,
-    "decision_tree": DecisionTreeRegressor,
-    "knn": KNeighborsRegressor,
     "random_forest": RandomForestRegressor,
-    "adaboost": _adaboost_regressor,
-    "gradient_boosting": GradientBoostingRegressor,
     "hist_gradient_boosting": HistGradientBoostingRegressor,
     "xgboost": _xgboost_regressor,
 }

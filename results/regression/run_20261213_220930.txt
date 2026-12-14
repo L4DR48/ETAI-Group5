@@ -1,0 +1,89 @@
+Run: 20261213_220930  (regression)
+Data: data/train.csv  returners with a known spend  target=log1p(spend_next_90d), predictions turned back with expm1
+Model: random_forest  params={'n_estimators': 200, 'random_state': 42, 'n_jobs': -1}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=True
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: off
+Tuning: Optuna, 50 trials x 3 time-based folds, nested CV  random_state=42
+============================================================
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,540 returners (mean spend 1,770 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Hyperparameters from config.yaml: {'n_estimators': 200, 'random_state': 42, 'n_jobs': -1}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows   train  validation       gap      rmse       mae     r2
+    1   435 863.655   2,545.912 1,682.257 2,545.912 1,403.071  0.288
+    2   478 845.386   3,114.953 2,269.566 3,114.953 1,637.866 -0.164
+    3   469 882.411   2,376.555 1,494.144 2,376.555 1,188.279  0.456
+
+          mean     std
+rmse 2,679.140 386.808
+mae  1,409.739 224.868
+r2       0.193   0.321
+
+rmse: train-validation gap mean = +1,815.322
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.602
+
+Nested cross-validation (the tuning procedure, estimated honestly) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation       gap      rmse       mae    r2  inner_best  model__max_depth  model__min_samples_leaf model__max_features
+    1   435 1,438.459   2,457.135 1,018.676 2,457.135 1,351.479 0.337   2,127.929                25                       12               1.000
+    2   478 1,591.781   2,577.304   985.523 2,577.304 1,247.892 0.203   2,123.027                21                       11                sqrt
+    3   469 1,703.659   2,469.809   766.149 2,469.809 1,171.779 0.413   2,373.681                27                       21               0.500
+
+          mean    std
+rmse 2,501.416 66.026
+mae  1,257.050 90.200
+r2       0.318  0.106
+
+rmse: train-validation gap mean = +923.449
+
+Tuning on the whole development set (50 Optuna trials, metric: rmse, lower is better)
+Best hyperparameters: {'model__max_depth': 30, 'model__min_samples_leaf': 27, 'model__max_features': 0.5}
+Best mean CV score:   2,480.330  (the best over all trials -- optimistic)
+
+Top 5 trials:
+ trial  mean rmse  model__max_depth model__max_features  model__min_samples_leaf    std
+    31  2,480.330                30               0.500                       27 67.623
+    48  2,481.583                30               0.500                       21 88.417
+    38  2,481.583                28               0.500                       21 88.417
+    36  2,486.480                24               0.500                       26 44.961
+    21  2,486.480                28               0.500                       26 44.961
+
+Optimism check (nested CV):
+  tuning score inside the outer folds (inner_best) mean = 2,208.212
+  honest score on the outer folds (validation)     mean = 2,501.416
+  optimism = 293.203   -> report the honest one
+
+Chosen hyperparameters (final model):
+  max_depth            30
+  min_samples_leaf     27
+  max_features         0.5
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)                               
+(-0.001, 250.0]    257   463.9   694.5    461.2
+(250.0, 1000.0]    414   295.3   409.4     82.9
+(1000.0, 3000.0]   414   894.0 1,070.5   -772.8
+(3000.0, inf]      297 3,779.1 5,188.2 -3,385.9
+
+Final model: random_forest refit on all 3560 returners with a known spend.
+
+Scoreboard:
+            run             model  tuned  log_target feature_selection      rmse     std       mae     r2   untuned     floor
+20261213_220930     random_forest   True        True               off 2,501.416  66.026 1,257.050  0.318 2,679.140 3,068.602
+20261213_220210             ridge   True        True               off 2,820.953 102.382 1,410.211  0.139 2,896.250 3,068.602
+20261213_215029 linear_regression  False        True               off 3,042.567 142.174 1,529.919 -0.002 3,042.567 3,068.602
