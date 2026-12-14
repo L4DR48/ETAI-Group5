@@ -199,13 +199,29 @@ def main():
     report += f"\nScoreboard:\n{board}\n"
 
     shutil.rmtree(cache_dir, ignore_errors=True)
+    pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
+
+    # Explanations of the final model (class 14, src/explain.py): plots in results/explain_<run>/
+    explain_config = config.get("explain") or {}
+    if explain_config.get("enabled", False):
+        from src.explain import choose_rows, explain_global, explain_rows
+        print("\nExplaining the final model (permutation importance, SHAP, LIME) ...", flush=True)
+        explain_dir = os.path.join(config.get("output", {}).get("results_dir", "results"), f"explain_{run}")
+        explanations = explain_global(pipeline, X_all, folds, config, explain_dir)
+        rows = choose_rows(pipeline, X_all, explain_config.get("ids"), explain_config.get("random_state"))
+        explanations += explain_rows(pipeline, X_all, rows, config, explain_dir)
+        print(explanations)
+        report += "\n" + explanations
+
     path = save_run(config.get("output", {}).get("results_dir", "results"), run, config, report)
 
     # What predict.py loads: the fitted pipeline, its threshold and its input columns
     model_path = config.get("output", {}).get("model_path", "models/model.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
-    pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
-    joblib.dump({"pipeline": pipeline, "threshold": threshold, "features": features, "run": run}, model_path)
+    # background: 200 cleaned training rows, what "an average purchase" is for the app's SHAP and LIME
+    background = X_all.sample(min(200, len(X_all)), random_state=0)
+    joblib.dump({"pipeline": pipeline, "threshold": threshold, "features": features, "run": run,
+                 "background": background}, model_path)
 
     print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix): {path}"
           f"\nModel saved for predict.py: {model_path}\nKaggle submission: python predict.py")

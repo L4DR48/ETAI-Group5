@@ -281,7 +281,12 @@ def explain_purchase(row, artifacts, model="repeat"):
     What this expects from src/explain.py (to agree with Duarte):
       shap_contributions(pipeline, X) -> pd.Series: one contribution per column the preprocessor
           outputs (its get_feature_names_out names), for the single row X;
-      optionally lime_rules(pipeline, X, background) -> (DataFrame of rules and weights, fidelity R²)."""
+      optionally lime_rules(pipeline, X, background) -> (DataFrame of rules and weights, fidelity R²).
+    background: the cleaned training rows main.py saves in the bundle (bundle["background"]); SHAP
+    compares with them ("an average purchase") and LIME samples around them. An older bundle without
+    it still gets SHAP for tree models, but no LIME: rerun main.py to add it.
+    Also returns base_value (the average purchase's output), prediction and units. For a spend model
+    fitted on log1p(spend), the contributions are in log units: the sentences show them as % changes."""
     try:
         from src import explain
     except ImportError:
@@ -292,14 +297,22 @@ def explain_purchase(row, artifacts, model="repeat"):
     new = pd.DataFrame([row])
     X = model_inputs(new, artifacts["history"], artifacts["customers"], bundle["features"],
                      artifacts["horizon"], artifacts["smoothing"])
-    contributions = explain.shap_contributions(bundle["pipeline"], X)
+    background = bundle.get("background")
+    try:
+        contributions = explain.shap_contributions(bundle["pipeline"], X, background)
+    except ValueError:                                  # e.g. a non-tree model in a bundle without background
+        return None
+    log_units = model == "spend" and bool(bundle.get("log_target"))
     by_feature = contributions.groupby(lambda name: original_feature(name, bundle["features"])).sum()
     table = pd.DataFrame({"feature": by_feature.index, "contribution": by_feature.to_numpy(),
                           "value": [X.iloc[0][f] if f in X.columns else np.nan for f in by_feature.index]})
     table = table.reindex(table["contribution"].abs().sort_values(ascending=False).index).reset_index(drop=True)
-    table["sentence"] = [describe(f, v, c) for f, v, c in zip(table["feature"], table["value"], table["contribution"])]
-    lime = explain.lime_rules(bundle["pipeline"], X, artifacts["history"]) if hasattr(explain, "lime_rules") else None
-    return {"contributions": table, "lime": lime}
+    table["sentence"] = [describe(f, v, c, percent=log_units)
+                         for f, v, c in zip(table["feature"], table["value"], table["contribution"])]
+    lime = (explain.lime_rules(bundle["pipeline"], X, background)
+            if hasattr(explain, "lime_rules") and background is not None else None)
+    return {"contributions": table, "lime": lime, "base_value": contributions.attrs.get("base_value"),
+            "prediction": contributions.attrs.get("prediction"), "units": contributions.attrs.get("units")}
 
 
 def original_feature(name, features):
@@ -323,16 +336,18 @@ SENTENCES = {
 }
 
 
-def describe(feature, value, contribution):
-    """One sentence for one contribution, e.g. "Bought 14 times last year (+0.18)"."""
+def describe(feature, value, contribution, percent=False):
+    """One sentence for one contribution, e.g. "Bought 14 times last year (+0.18)". percent: the
+    contribution is in log units (spend model on log1p), shown as the % change it makes, e.g. (+22%)."""
+    effect = f"{np.expm1(contribution):+.0%}" if percent else f"{contribution:+.2f}"
     if feature in CATEGORY_NAMES:                       # a category: its short name, e.g. "Payment 7"
         text = (f"{feature.replace('_', ' ').capitalize()} not recorded" if pd.isna(value)
                 else category_name(feature, value))
-        return f"{text} ({contribution:+.2f})"
+        return f"{text} ({effect})"
     if pd.isna(value):
-        return f"{feature} not recorded ({contribution:+.2f})"
+        return f"{feature} not recorded ({effect})"
     try:
         text = SENTENCES[feature].format(v=float(value)) if feature in SENTENCES else f"{feature} = {value}"
     except (TypeError, ValueError):
         text = f"{feature} = {value}"
-    return f"{text} ({contribution:+.2f})"
+    return f"{text} ({effect})"
