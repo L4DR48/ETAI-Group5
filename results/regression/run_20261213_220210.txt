@@ -1,0 +1,86 @@
+Run: 20261213_220210  (regression)
+Data: data/train.csv  returners with a known spend  target=log1p(spend_next_90d), predictions turned back with expm1
+Model: ridge  params={'alpha': 1.0}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=True
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: off
+Tuning: Optuna, 50 trials x 3 time-based folds, nested CV  random_state=42
+============================================================
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,540 returners (mean spend 1,770 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Hyperparameters from config.yaml: {'alpha': 1.0}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,880.879   2,835.558 954.678 2,835.558 1,521.724 0.117
+    2   478 1,971.589   2,828.770 857.181 2,828.770 1,400.422 0.040
+    3   469 2,061.514   3,024.421 962.906 3,024.421 1,427.762 0.119
+
+          mean     std
+rmse 2,896.250 111.051
+mae  1,449.969  63.627
+r2       0.092   0.045
+
+rmse: train-validation gap mean = +924.922
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.602
+
+Nested cross-validation (the tuning procedure, estimated honestly) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2  inner_best  model__alpha
+    1   435 1,900.319   2,778.759 878.440 2,778.759 1,489.124 0.152   2,190.698        17.314
+    2   478 1,982.481   2,746.411 763.930 2,746.411 1,350.421 0.095   2,200.030         7.007
+    3   469 2,066.099   2,937.689 871.590 2,937.689 1,391.087 0.169   2,495.838         3.587
+
+          mean     std
+rmse 2,820.953 102.382
+mae  1,410.211  71.301
+r2       0.139   0.039
+
+rmse: train-validation gap mean = +837.986
+
+Tuning on the whole development set (50 Optuna trials, metric: rmse, lower is better)
+Best hyperparameters: {'model__alpha': 15.787155182790602}
+Best mean CV score:   2,805.110  (the best over all trials -- optimistic)
+
+Top 5 trials:
+ trial  mean rmse  model__alpha    std
+    30  2,805.110        15.787 85.751
+    31  2,805.121        15.954 85.729
+    34  2,805.180        13.747 86.086
+    18  2,805.198        13.628 86.110
+    37  2,805.205        16.748 85.636
+
+Optimism check (nested CV):
+  tuning score inside the outer folds (inner_best) mean = 2,295.522
+  honest score on the outer folds (validation)     mean = 2,820.953
+  optimism = 525.431   -> report the honest one
+
+Chosen hyperparameters (final model):
+  alpha                15.79
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)                               
+(-0.001, 250.0]    257   407.6   623.6    401.1
+(250.0, 1000.0]    414   342.6   504.8     88.2
+(1000.0, 3000.0]   414   960.0 1,174.0   -731.1
+(3000.0, inf]      297 4,382.7 5,870.6 -4,287.4
+
+Final model: ridge refit on all 3560 returners with a known spend.
+
+Scoreboard:
+            run             model  tuned  log_target feature_selection      rmse     std       mae     r2   untuned     floor
+20261213_220210             ridge   True        True               off 2,820.953 102.382 1,410.211  0.139 2,896.250 3,068.602
+20261213_215029 linear_regression  False        True               off 3,042.567 142.174 1,529.919 -0.002 3,042.567 3,068.602

@@ -1,0 +1,96 @@
+Run: 20261213_222629  (regression)
+Data: data/train.csv  returners with a known spend  target=log1p(spend_next_90d), predictions turned back with expm1
+Model: xgboost  params={'n_estimators': 300, 'learning_rate': 0.05, 'max_depth': 4, 'random_state': 42, 'n_jobs': -1}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=True
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: off
+Tuning: Optuna, 50 trials x 3 time-based folds, nested CV  random_state=42
+============================================================
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,540 returners (mean spend 1,770 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Hyperparameters from config.yaml: {'n_estimators': 300, 'learning_rate': 0.05, 'max_depth': 4, 'random_state': 42, 'n_jobs': -1}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation       gap      rmse       mae     r2
+    1   435 1,204.091   2,377.144 1,173.053 2,377.144 1,328.861  0.379
+    2   478 1,252.181   2,911.199 1,659.019 2,911.199 1,579.842 -0.017
+    3   469 1,341.772   2,249.901   908.129 2,249.901 1,162.400  0.513
+
+          mean     std
+rmse 2,512.748 350.885
+mae  1,357.034 210.142
+r2       0.292   0.275
+
+rmse: train-validation gap mean = +1,246.733
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.602
+
+Nested cross-validation (the tuning procedure, estimated honestly) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation       gap      rmse       mae    r2  inner_best  model__n_estimators  model__learning_rate  model__max_depth  model__min_child_weight  model__subsample  model__colsample_bytree  model__reg_lambda  model__reg_alpha
+    1   435 1,332.582   2,590.132 1,257.550 2,590.132 1,407.903 0.263   2,037.999                  536                 0.055                 3                   40.520             0.848                    0.529              0.232             0.001
+    2   478 1,673.275   2,577.825   904.550 2,577.825 1,364.131 0.203   2,045.546                  255                 0.062                 2                   45.958             0.971                    0.660              0.037             0.005
+    3   469 1,886.014   2,421.199   535.185 2,421.199 1,182.169 0.436   2,358.747                  207                 0.108                 1                   32.864             0.999                    0.702              0.029             0.010
+
+          mean     std
+rmse 2,529.719  94.182
+mae  1,318.068 119.709
+r2       0.301   0.121
+
+rmse: train-validation gap mean = +899.095
+
+Tuning on the whole development set (50 Optuna trials, metric: rmse, lower is better)
+Best hyperparameters: {'model__n_estimators': 259, 'model__learning_rate': 0.21878825453302356, 'model__max_depth': 2, 'model__min_child_weight': 14.73619978539419, 'model__subsample': 0.9323289904003182, 'model__colsample_bytree': 0.6690706739924184, 'model__reg_lambda': 0.11662775938259887, 'model__reg_alpha': 0.0029281694032343947}
+Best mean CV score:   2,345.082  (the best over all trials -- optimistic)
+
+Top 5 trials:
+ trial  mean rmse  model__colsample_bytree  model__learning_rate  model__max_depth  model__min_child_weight  model__n_estimators  model__reg_alpha  model__reg_lambda  model__subsample     std
+    24  2,345.082                    0.669                 0.219                 2                   14.736                  259             0.003              0.117             0.932 159.996
+     4  2,406.907                    0.549                 0.252                 8                   23.629                   58             0.058              1.129             0.652  75.981
+     3  2,414.340                    0.523                 0.144                 2                    7.476                  155             0.005              0.665             0.796 226.081
+    44  2,433.207                    0.608                 0.248                 2                   17.740                  223             0.005              0.013             0.948 388.843
+    40  2,447.868                    0.673                 0.170                 2                   13.621                  399             0.007              0.027             0.966 307.692
+
+Optimism check (nested CV):
+  tuning score inside the outer folds (inner_best) mean = 2,147.431
+  honest score on the outer folds (validation)     mean = 2,529.719
+  optimism = 382.288   -> report the honest one
+
+Chosen hyperparameters (final model):
+  n_estimators         259
+  learning_rate        0.2188
+  max_depth            2
+  min_child_weight     14.74
+  subsample            0.9323
+  colsample_bytree     0.6691
+  reg_lambda           0.1166
+  reg_alpha            0.002928
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)                               
+(-0.001, 250.0]    257   489.6   787.1    486.4
+(250.0, 1000.0]    414   360.5   541.7    142.8
+(1000.0, 3000.0]   414   905.7 1,087.5   -664.0
+(3000.0, inf]      297 3,935.6 5,213.9 -3,081.1
+
+Final model: xgboost refit on all 3560 returners with a known spend.
+
+Scoreboard:
+            run                  model  tuned  log_target feature_selection      rmse     std       mae     r2   untuned     floor
+20261213_220930          random_forest   True        True               off 2,501.416  66.026 1,257.050  0.318 2,679.140 3,068.602
+20261213_222629                xgboost   True        True               off 2,529.719  94.182 1,318.068  0.301 2,512.748 3,068.602
+20261213_221941 hist_gradient_boosting   True        True               off 2,592.334 177.844 1,359.115  0.260 2,550.828 3,068.602
+20261213_220210                  ridge   True        True               off 2,820.953 102.382 1,410.211  0.139 2,896.250 3,068.602
+20261213_215029      linear_regression  False        True               off 3,042.567 142.174 1,529.919 -0.002 3,042.567 3,068.602

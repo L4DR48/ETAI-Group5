@@ -1,0 +1,70 @@
+Run: 20261213_232913  (regression)
+Data: data/train.csv  returners with a known spend  target=spend_next_90d (EUR)
+Model: linear_regression  params={}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+log1p on: ['days_since_previous_purchase', 'prior_purchase_count', 'prior_mean_gap_days', 'prior_std_gap_days', 'purchase_count_30d', 'purchase_count_90d', 'purchase_count_180d', 'purchase_count_365d', 'gap_ratio']
+Capping: off
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=True
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: off
+Tuning: Optuna, 50 trials x 3 time-based folds, nested CV  random_state=42
+============================================================
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,540 returners (mean spend 1,770 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Hyperparameters from config.yaml: {}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,691.352   1,995.725 304.373 1,995.725 1,233.784 0.563
+    2   478 1,753.159   2,218.427 465.268 2,218.427 1,279.970 0.410
+    3   469 1,801.346   2,163.735 362.388 2,163.735 1,226.892 0.549
+
+          mean     std
+rmse 2,125.963 116.057
+mae  1,246.882  28.862
+r2       0.507   0.085
+
+rmse: train-validation gap mean = +377.343
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.602
+
+Second floor: the rule spend_365d / 4 (no model) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,878.074   2,074.945 196.871 2,074.945 1,340.769 0.527
+    2   478 1,923.580   2,167.434 243.854 2,167.434 1,219.512 0.436
+    3   469 1,949.887   2,199.097 249.210 2,199.097 1,259.294 0.534
+
+          mean    std
+rmse 2,147.159 64.512
+mae  1,273.192 61.811
+r2       0.499  0.055
+
+rmse: train-validation gap mean = +229.978
+
+The model (rmse 2,126.0) beats the rule spend_365d / 4 (rmse 2,147.2) and beats the mean-spend floor (3,068.6).
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)                               
+(-0.001, 250.0]    257   750.2 1,184.8    689.7
+(250.0, 1000.0]    414   711.6   990.0    431.6
+(1000.0, 3000.0]   414   985.9 1,401.5    -65.2
+(3000.0, inf]      297 2,789.1 3,978.5 -1,719.0
+
+Final model: linear_regression refit on all 3560 returners with a known spend.
+
+Scoreboard:
+            run             model  tuned  log_target  spend_log_cap feature_selection      rmse     std       mae    r2   untuned     floor      rule
+20261213_232913 linear_regression  False       False          False               off 2,125.963 116.057 1,246.882 0.507 2,125.963 3,068.602 2,147.159
+20261213_231343          adaboost   True       False          False               off 2,430.061 378.999 1,519.890 0.337 2,915.570 3,068.602 2,147.159
