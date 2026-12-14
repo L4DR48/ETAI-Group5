@@ -69,6 +69,14 @@ def fold_table(folds, predictions, metrics, selection_metric):
     return pd.DataFrame(rows)
 
 
+def mean_scores(folds, metrics, selection_metric):
+    """fold_table of the first floor: the mean spend of the training returners for everyone (no model, no
+    fitting), on the same folds as the models."""
+    predictions = [(pd.Series(fold.y_train.mean(), index=fold.X_train.index),
+                    pd.Series(fold.y_train.mean(), index=fold.X_val.index)) for fold in folds]
+    return fold_table(folds, predictions, metrics, selection_metric)
+
+
 def rule_predictions(X, y_train, column="spend_365d", divisor=4):
     """The simple rule: a customer spends in the next 90 days about a quarter of what they spent in the last
     365 days (`column` / `divisor`; 365 days = 4 blocks of about 90). No model, no fitting. Where the column

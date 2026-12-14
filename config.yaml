@@ -242,19 +242,13 @@ regression:
   metrics: ["rmse", "mae", "r2"]   # all but r2 in EUR
   selection_metric: "rmse"              
   model:
-    type: "linear_regression"           # dummy | linear_regression | ridge | elastic_net | decision_tree | knn | random_forest | adaboost | gradient_boosting | hist_gradient_boosting | xgboost
+    type: "linear_regression"           # linear_regression | ridge | random_forest | hist_gradient_boosting | xgboost
     params: {}
     # ridge:                 {alpha: 1.0}
-    # elastic_net:            {alpha: 0.1, l1_ratio: 0.5, max_iter: 5000}
-    # decision_tree:          {random_state: 42}
     # random_forest:          {n_estimators: 200, random_state: 42, n_jobs: -1}
     # linear_regression:      {}
-    # knn:                    {n_neighbors: 20, weights: "distance", n_jobs: -1}
-    # adaboost:               {max_depth: 3, n_estimators: 100, learning_rate: 0.5, random_state: 42}
-    # gradient_boosting:      {random_state: 42}
     # hist_gradient_boosting: {random_state: 42}
     # xgboost:                {n_estimators: 300, learning_rate: 0.05, max_depth: 4, random_state: 42, n_jobs: -1}
-    # dummy:                  {strategy: "median"}      
   feature_selection:
     enabled: false
     method: "vote"
@@ -267,34 +261,13 @@ regression:
     n_splits: 3
     random_state: 42
     search_spaces:
-      dummy: {}                           # nothing to tune: tuning is skipped for this model
       ridge:
         model__alpha: {type: float, low: 0.01, high: 1000.0, log: true}
-      elastic_net:
-        model__alpha: {type: float, low: 0.0001, high: 10.0, log: true}
-        model__l1_ratio: {type: float, low: 0.05, high: 1.0}
-      decision_tree:
-        model__max_depth: {type: int, low: 1, high: 20}
-        model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
       random_forest:
         model__max_depth: {type: int, low: 2, high: 30}
         model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
         model__max_features: {type: categorical, choices: ["sqrt", 0.5, 1.0]}
       linear_regression: {}               # nothing to tune: tuning is skipped for this model
-      knn:
-        model__n_neighbors: {type: int, low: 3, high: 100, log: true}
-        model__weights: {type: categorical, choices: ["uniform", "distance"]}
-        model__p: {type: categorical, choices: [1, 2]}      # 1 = Manhattan, 2 = Euclidean distance
-      adaboost:
-        model__estimator__max_depth: {type: int, low: 1, high: 8}
-        model__n_estimators: {type: int, low: 25, high: 400, log: true}
-        model__learning_rate: {type: float, low: 0.01, high: 1.0, log: true}
-      gradient_boosting:
-        model__n_estimators: {type: int, low: 25, high: 500, log: true}
-        model__learning_rate: {type: float, low: 0.01, high: 0.5, log: true}
-        model__max_depth: {type: int, low: 1, high: 6}
-        model__min_samples_leaf: {type: int, low: 1, high: 200, log: true}
-        model__subsample: {type: float, low: 0.5, high: 1.0}
       hist_gradient_boosting:
         model__max_iter: {type: int, low: 25, high: 500, log: true}
         model__learning_rate: {type: float, low: 0.01, high: 0.5, log: true}
