@@ -100,17 +100,22 @@ The app opens in your browser at `http://localhost:8501`. Stop it with `Ctrl+C` 
 
 `src/explain.py` explains the final model; `main.py` runs it after the final refit when
 `explain.enabled` is true in `config.yaml`. Every plot goes to `results/explain_<run>/`. The
-summary images below are copied to `docs/explain/`, because `results/` is not shared.
+summary images below are copied to `docs/explain/` by hand, because `results/` is not shared.
 
 - **Permutation importance**: the drop in ROC-AUC when one column is shuffled. It is measured
   on the validation rows of each time-based fold, by a copy of the pipeline fitted on that
-  fold's training rows. We use ROC-AUC, not F1, because F1 depends on the decision threshold.
+  fold's training rows. It needs labels and rows the model didn't train on, which the final
+  model no longer has. We use ROC-AUC, not F1, because F1 depends on the decision threshold.
   Correlated columns are also shuffled together, as groups (`explain.groups`).
 - **SHAP** (TreeExplainer, in probability units): how much each variable moves one purchase's
   probability away from the average purchase. The one-hot levels of a categorical column are
   added up into their variable.
 - **LIME**: a small linear model fitted around one purchase. Its fidelity R² says how far to
   trust it.
+
+SHAP and LIME explain the final model on `test.csv` purchases, which it never trained on (a
+model is often more confident on its own training rows). The training rows are only the
+background: what "an average purchase" looks like.
 
 The app (`app.py`) uses `shap_contributions` and `lime_rules` from the same file. Both measure
 against `bundle["background"]`: 200 cleaned training rows that `main.py` saves with the model.
@@ -122,17 +127,18 @@ threshold 0.36.
 
 **Top 3 features**
 
-| | Permutation importance (drop in ROC-AUC) | mean \|SHAP\| (probability) |
+| | Permutation importance (drop in ROC-AUC) | mean \|SHAP\| on test.csv (probability) |
 |---|---|---|
-| 1 | `purchase_count_365d` (0.011) | `prior_mean_gap_days` (0.038) |
-| 2 | `prior_mean_gap_days` (0.007) | `purchase_count_365d` (0.036) |
-| 3 | `past_repeat_rate` (0.007) | `spend_365d` (0.035) |
+| 1 | `purchase_count_365d` (0.011) | `purchase_count_365d` (0.041) |
+| 2 | `prior_mean_gap_days` (0.007) | `prior_mean_gap_days` (0.039) |
+| 3 | `past_repeat_rate` (0.007) | `spend_365d` (0.036) |
 
-Two of the three features are the same: how often the customer bought in the last year, and
-their usual gap between purchases. The third differs, but in the permutation importance
-`past_repeat_rate` (0.0071) and `spend_365d` (0.0070) are tied well within their standard
-deviations. So both methods point to the same four variables, and the order among them isn't
-meaningful. The two methods also measure different things:
+The first two features are the same in both rankings: how often the customer bought in the
+last year, and their usual gap between purchases. The third differs, but in the permutation
+importance `past_repeat_rate` (0.0071) and `spend_365d` (0.0070) are tied well within their
+standard deviations. In SHAP, `past_repeat_rate` comes 4th (0.033). So both methods point to the
+same four variables, and the order among them isn't meaningful. The two methods also measure
+different things:
 - SHAP measures how much a variable *moves* the probability.
 - Permutation importance measures how much the model *needs* it to rank customers correctly.
 
@@ -141,32 +147,33 @@ less important, because the model falls back on the others. All five `purchase_c
 columns shuffled together cost 0.048 ROC-AUC, four times more than the best single one (0.011).
 The same happens with the spend columns (0.030 as a group vs 0.007 for `spend_365d` alone).
 
-The beeswarm (`results/explain_<run>/shap_beeswarm.png`) shows that the directions make
-business sense:
+![SHAP beeswarm](docs/explain/shap_beeswarm.png)
+
+The beeswarm shows that the directions make business sense:
 - Many purchases, high spend and a high past repeat rate raise the probability.
 - A long usual gap between purchases and a long time since the last purchase lower it.
 
-A line discount (`Total Desc_ Linha` > 0) also raises it, which is worth checking with the
-business.
+The line discount (`Total Desc_ Linha`) ranks 5th in both methods, which is worth checking with
+the business.
 
-**Two purchases explained**
+**Two test.csv purchases explained**
 
-![High probability](docs/explain/row_10002840.png)
+![High probability](docs/explain/example_high.png)
 
-*Purchase 10002840: probability 0.90 (the average purchase is 0.51).* The customer bought 14
-times in the last year (+0.085), spent about 41,700 EUR in that year (+0.050), usually buys
-every 41 days (+0.050) and came back after 84% of their past purchases (+0.046). LIME picks the
-same variables in the same direction (`purchase_count_365d > 7`: +0.092,
-`past_repeat_rate > 0.74`: +0.064, ...). Its fidelity R² is 0.42, so its linear model is a
-reasonable description of the forest around this purchase.
+*Purchase 10001654: probability 0.87 (the average purchase is 0.51).* The customer bought 10
+times in the last year (+0.077), usually buys every 40 days (+0.048), spent about 7,900 EUR in
+that year (+0.044) and came back after 77% of their past purchases (+0.038). LIME picks the same
+variables in the same direction (`purchase_count_365d > 7`: +0.092, `past_repeat_rate > 0.74`:
++0.063, ...). Its fidelity R² is 0.42, so its linear model is a reasonable description of the
+forest around this purchase.
 
-![Low probability](docs/explain/row_10006256.png)
+![Low probability](docs/explain/example_low.png)
 
-*Purchase 10006256: probability 0.21.* The customer came back after only 34% of their past
-purchases (−0.054), usually waits about 126 days between purchases (−0.049), got no line
-discount (−0.037) and bought only 3 times in the last year (−0.022). LIME agrees on the variables
-and directions (`prior_mean_gap_days > 104`: −0.070, `past_repeat_rate <= 0.46`: −0.058). But its
-fidelity R² is 0.28, below the 0.3 rule of thumb, so here LIME is only a rough sketch: we rely on
+*Purchase 10002191: probability 0.25.* The customer spent only about 640 EUR in the last year
+(−0.049), usually waits about 111 days between purchases (−0.035), bought only twice in the last
+year (−0.033) and not at all in the last 90 days (−0.021). LIME agrees on the variables and
+directions (`prior_mean_gap_days > 104`: −0.070, `1 < purchase_count_365d <= 3`: −0.043). But its
+fidelity R² is 0.23, below the 0.3 rule of thumb, so here LIME is only a rough sketch: we rely on
 SHAP, whose contributions add up exactly to the probability.
 
 ## Dataset

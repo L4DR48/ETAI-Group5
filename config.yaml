@@ -296,12 +296,12 @@ explain:                                            # class 14 (src/explain.py):
   enabled: true
   scoring: "roc_auc"                                # permutation importance metric: threshold-free (F1 depends on the threshold)
   n_repeats: 5                                      # permutation importance: shuffles per column and fold
-  n_rows: 300                                       # training rows SHAP explains for the global plots (~0.1 s each)
+  n_rows: 300                                       # test.csv rows SHAP explains for the global plots (~0.1 s each)
   n_background: 50                                  # rows that define "an average purchase" for SHAP (cost grows with it)
   lime_num_features: 5                              # features LIME's local linear model may use
   lime_num_samples: 5000                            # fake purchases LIME samples around each one
   random_state: 42
-  ids: []                                           # train.csv IDs to explain; empty = one high and one low probability
+  ids: []                                           # test.csv IDs to explain; empty = one high and one low probability
   # Correlated columns, also shuffled together: shuffling one alone understates it (the model
   # falls back on its neighbours). Reported as "group: <name>" in the permutation importance.
   groups:

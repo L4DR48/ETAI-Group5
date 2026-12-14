@@ -351,12 +351,17 @@ def _fmt(value):
 
 # --- What main.py calls --------------------------------------------------------------------------
 
-def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str) -> str:
+def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str,
+                   X_explain: pd.DataFrame = None) -> str:
     """
     Global explanations of the final pipeline (fitted on X, the cleaned training rows), saved
     to out_dir: permutation_importance.png (on the time-based folds), shap_bar.png and
     shap_beeswarm.png (one-hot levels summed into their variable), rankings.png (both side by
     side). Returns both rankings as text, for the terminal and the run report.
+
+    X_explain: the rows SHAP explains (main.py: the test.csv purchases, which the final model
+    never trained on; a model is often more confident on its own training rows). X stays the
+    background, "an average purchase". Default: rows of X.
     """
     import shap
 
@@ -368,7 +373,9 @@ def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str)
 
     importances = permutation_importances(pipeline, folds, scoring, features, settings.get("groups"),
                                           settings.get("n_repeats", 5), seed)
-    sample = _sample(X, settings.get("n_rows", 1000), seed)
+    explained = X if X_explain is None else X_explain
+    sample = _sample(explained, settings.get("n_rows", 1000), seed)
+    source = "training rows" if X_explain is None else "unseen rows (test.csv)"
     explanation, units = shap_explanation(pipeline, sample, X, settings.get("n_background", 100), seed)
     grouped = grouped_explanation(explanation, sample, features)
     mean_abs_shap = pd.Series(np.abs(grouped.values).mean(axis=0), index=grouped.feature_names)
@@ -397,7 +404,7 @@ def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str)
     return ("\nGlobal explanations of the final model\n"
             f"Permutation importance: drop in {scoring} on the validation rows of each time-based fold "
             f"({len(folds)} folds x {settings.get('n_repeats', 5)} shuffles; groups shuffled together).\n"
-            f"mean |SHAP|: average change in the {units}, on {len(sample)} training rows "
+            f"mean |SHAP|: average change in the {units}, on {len(sample)} {source} "
             "(one-hot levels summed into their variable; empty = not given to the model).\n"
             + table.to_string(float_format=lambda v: f"{v:.4f}", na_rep="")
             + f"\nTop 3 by permutation importance: {', '.join(top_pi)}"
@@ -406,8 +413,9 @@ def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str)
 
 
 def choose_rows(pipeline, X: pd.DataFrame, ids=None, random_state=None) -> pd.DataFrame:
-    """The purchases to explain: the IDs in explain.ids that are in X; with none given (or none
-    found), one with a high probability and one with a low one (the 90th and 10th percentiles)."""
+    """The purchases to explain: the IDs in explain.ids that are in X (main.py: test.csv IDs); with
+    none given (or none found), one with a high probability and one with a low one (the 90th and
+    10th percentiles of the model's probabilities on X)."""
     ids = [i for i in (ids or []) if i in X.index]
     if ids:
         return X.loc[ids]
@@ -418,10 +426,10 @@ def choose_rows(pipeline, X: pd.DataFrame, ids=None, random_state=None) -> pd.Da
 
 def explain_rows(pipeline, X: pd.DataFrame, rows: pd.DataFrame, config: dict, out_dir: str) -> str:
     """
-    Explains each purchase of `rows` (model inputs, indexed by ID) with a SHAP waterfall
-    (shap_waterfall_<ID>.png), a LIME plot (lime_<ID>.png) and both side by side
-    (row_<ID>.png), saved to out_dir. X (the training rows) is the background: what "an average
-    purchase" looks like. Returns both explanations as text.
+    Explains each purchase of `rows` (model inputs, indexed by ID; main.py: test.csv purchases)
+    with a SHAP waterfall (shap_waterfall_<ID>.png), a LIME plot (lime_<ID>.png) and both side
+    by side (row_<ID>.png), saved to out_dir. X (the training rows) is the background: what "an
+    average purchase" looks like, and where LIME takes its spread from. Returns both as text.
     """
     import shap
 

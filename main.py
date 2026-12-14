@@ -207,8 +207,13 @@ def main():
         from src.explain import choose_rows, explain_global, explain_rows
         print("\nExplaining the final model (permutation importance, SHAP, LIME) ...", flush=True)
         explain_dir = os.path.join(config.get("output", {}).get("results_dir", "results"), f"explain_{run}")
-        explanations = explain_global(pipeline, X_all, folds, config, explain_dir)
-        rows = choose_rows(pipeline, X_all, explain_config.get("ids"), explain_config.get("random_state"))
+        # Explained: test.csv purchases, which the final model never trained on (cleaned like
+        # predict.py does). Background ("an average purchase"): the training rows.
+        from src.client import model_inputs
+        X_test = model_inputs(load_data(config["data"]["test_path"]), load_data(config["data"]["train_path"]),
+                              customers, features, cv_config["label_horizon_days"], smoothing)
+        explanations = explain_global(pipeline, X_all, folds, config, explain_dir, X_explain=X_test)
+        rows = choose_rows(pipeline, X_test, explain_config.get("ids"), explain_config.get("random_state"))
         explanations += explain_rows(pipeline, X_all, rows, config, explain_dir)
         print(explanations)
         report += "\n" + explanations
