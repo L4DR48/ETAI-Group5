@@ -120,7 +120,7 @@ background: what "an average purchase" looks like.
 The app (`app.py`) uses `shap_contributions` and `lime_rules` from the same file. Both measure
 against `bundle["background"]`: 200 cleaned training rows that `main.py` saves with the model.
 
-Results below are from run `20261213_213743`: tuned random forest, F1 0.762 ± 0.025 (nested CV),
+Results below are from run `20261214_035050`: tuned random forest, F1 0.762 ± 0.025 (nested CV),
 threshold 0.36.
 
 ![Both global rankings](docs/explain/rankings.png)
