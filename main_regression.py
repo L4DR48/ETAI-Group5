@@ -178,6 +178,7 @@ def main():
            "mae": final_scores["mae"].mean() if "mae" in final_scores else None,
            "r2": final_scores["r2"].mean() if "r2" in final_scores else None,
            "spend_log_cap": spend_log_cap(preprocessing),
+           "engineered": ",".join(preprocessing.get("engineered_features") or []),
            "untuned": untuned, "floor": floor, "rule": rule,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
     output = config.get("output", {})

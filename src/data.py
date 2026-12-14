@@ -777,6 +777,10 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     out["spend_trend"] = data["spend_90d"] - (data["spend_180d"] - data["spend_90d"])
     out["count_trend"] = data["purchase_count_90d"] - (data["purchase_count_180d"] - data["purchase_count_90d"])
 
+    # spend_pace_ratio: spend of the last 90 days / a quarter of the last 365 days' spend (1 = the customer's
+    # usual pace, > 1 = spending faster lately).
+    out["spend_pace_ratio"] = (data["spend_90d"] + 1) / (data["spend_365d"] / 4 + 1)
+
     # purchase_month: month of the purchase, 1-12 (notebook 02 found a month effect)
     out["purchase_month"] = pd.to_datetime(data["purchase_date"]).dt.month
 
