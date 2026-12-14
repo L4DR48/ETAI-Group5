@@ -52,7 +52,8 @@ def main():
     model_type = model_label(model_config)
     log_target = bool(regression.get("log_target", False))
     features = model_features({**config, "preprocessing": preprocessing})
-    cv_config = config["cv"]
+    cv_config = {**config["cv"], **(regression.get("cv") or {})}
+    config["cv"] = cv_config  # report the same history policy used to build the spend folds
     metrics, selection_metric = regression["metrics"], regression["selection_metric"]
     if selection_metric not in metrics:
         raise ValueError(f"regression.selection_metric ({selection_metric}) must be one of regression.metrics")
