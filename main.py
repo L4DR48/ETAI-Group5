@@ -85,25 +85,42 @@ def main():
     print(describe_folds(folds, raw))
     report = "Time-based folds:\n" + describe_folds(folds, raw) + "\n\n"
 
-    cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
+    # Only the hyperparameter search reuses fitted transformers across trials.
+    cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_") if tuning_enabled else None
     pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config, memory=cache_dir)
+
+    # A fixed forest still learns a decision threshold. Score each outer period at a
+    # threshold learned only from earlier purchases. Optuna already does this below.
+    threshold_folds = None
+    if not tuning_enabled and threshold_config.get("optimize"):
+        threshold_folds = inner_folds(raw, cv_config, tuning_config.get("n_splits", cv_config["n_splits"]),
+                                      customers, features, smoothing, *selection_args)
 
     # No-model floor: the class proportion as the probability for everyone, same folds, same threshold rule
     floor_pipeline = build_pipeline(config["preprocessing"], {"type": "dummy", "params": {"strategy": "prior"}})
     floor_scores, _, floor_threshold = evaluate_folds(floor_pipeline, folds, [selection_metric],
-                                                      selection_metric, threshold_config)
+                                                      selection_metric, threshold_config, inner=threshold_folds)
     floor = floor_scores["validation"].mean()
 
-    fold_scores, oof_proba, threshold = evaluate_folds(pipeline, folds, metrics, selection_metric, threshold_config)
+    fold_scores, oof_proba, threshold = evaluate_folds(pipeline, folds, metrics, selection_metric, threshold_config,
+                                                      inner=threshold_folds)
     untuned = fold_scores["validation"].mean()
-    print("\nDefault hyperparameters (config.yaml)")
-    print(f"  {selection_metric}: {untuned:.3f} ± {fold_scores['validation'].std(ddof=1):.3f}   "
-          f"threshold: {threshold:.2f}   train-validation gap: {fold_scores['gap'].mean():+.3f}   "
+    if threshold_folds is not None:
+        threshold_note = ("Each validation threshold was selected on inner time folds of its training window. "
+                          f"The final threshold uses training predictions across folds (rule={rule}).")
+    elif threshold_config.get("optimize"):
+        threshold_note = "The untuned scores reuse the folds that selected the threshold and can be optimistic."
+    else:
+        threshold_note = "The decision threshold is fixed in the configuration."
+    print("\nConfigured hyperparameters (config.yaml)")
+    print(threshold_note)
+    print(f"  {selection_metric}: {untuned:.5f} ± {fold_scores['validation'].std(ddof=1):.5f}   "
+          f"final threshold: {threshold:.2f}   train-validation gap: {fold_scores['gap'].mean():+.3f}   "
           f"no-model floor: {floor:.3f}")
     report += (f"Hyperparameters from config.yaml: {model_params_text(config['model'])}\n\n"
                + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
-               + f"\n\nThreshold chosen on these validation predictions (rule: {rule}): {threshold:.2f} "
-                 "(so the scores above are slightly optimistic)"
+               + f"\n\n{threshold_note}\nMean validation {selection_metric}: {untuned:.5f}. "
+                 f"Configured model threshold: {threshold:.2f}."
                + f"\nNo-model floor (class proportion for everyone, same folds): {selection_metric} = {floor:.3f} "
                  f"at threshold {floor_threshold:.2f}")
     final_scores = fold_scores
@@ -198,8 +215,9 @@ def main():
     print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
     report += f"\nScoreboard:\n{board}\n"
 
-    shutil.rmtree(cache_dir, ignore_errors=True)
-    pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
+    if cache_dir:
+        shutil.rmtree(cache_dir, ignore_errors=True)
+        pipeline.set_params(memory=None)
 
     # Explanations of the final model (class 14, src/explain.py): plots in results/explain_<run>/
     explain_config = config.get("explain") or {}

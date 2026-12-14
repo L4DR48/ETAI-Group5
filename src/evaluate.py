@@ -111,22 +111,30 @@ def fold_table(folds, probabilities, metrics, selection_metric, thresholds):
     return pd.DataFrame(rows)
 
 
-def evaluate_folds(pipeline, folds, metrics, selection_metric, threshold_config):
+def evaluate_folds(pipeline, folds, metrics, selection_metric, threshold_config, inner=None):
     """Cross-validates `pipeline` on prepared folds.
 
     Returns (fold_scores, oof_proba, threshold):
       - threshold: chosen (choose_threshold) on the validation predictions of all folds pooled, or
         of the most recent fold only, as threshold.choose_on says (threshold_predictions);
-      - fold_scores: fold_table at that threshold. When the threshold was optimised on these
-        same predictions, the scores are slightly optimistic: the nested CV in tuning.py, where
-        each outer fold uses a threshold chosen without it, is the honest version;
+      - fold_scores: when inner folds are provided, each validation period is scored at a
+        threshold chosen on its own training window. Otherwise the final threshold is reused
+        and scores can be optimistic if it was optimised on the same labels.
       - oof_proba: the validation probability of every validation row (Series by ID).
     """
+    def select_threshold(splits, predictions):
+        labels, scores = threshold_predictions(splits, predictions, threshold_config)
+        return choose_threshold(labels, scores.to_numpy(), selection_metric, threshold_config)
+
     probabilities = fit_predict_folds(pipeline, folds)
     oof_proba = pd.concat([val_proba for _, val_proba in probabilities])
-    y_chosen, proba_chosen = threshold_predictions(folds, probabilities, threshold_config)
-    threshold = choose_threshold(y_chosen, proba_chosen.to_numpy(), selection_metric, threshold_config)
-    fold_scores = fold_table(folds, probabilities, metrics, selection_metric, [threshold] * len(folds))
+    threshold = select_threshold(folds, probabilities)
+    thresholds = [threshold] * len(folds)
+    if inner is not None and threshold_config.get("optimize"):
+        if len(inner) != len(folds):
+            raise ValueError("Each validation fold needs its own inner folds.")
+        thresholds = [select_threshold(splits, fit_predict_folds(pipeline, splits)) for splits in inner]
+    fold_scores = fold_table(folds, probabilities, metrics, selection_metric, thresholds)
     return fold_scores, oof_proba, threshold
 
 
