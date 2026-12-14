@@ -231,9 +231,6 @@ regression:
   #preprocessing: {} for switching off the classifier's shared preprocessing settings.
 
   preprocessing:
-    # The classifier's four engineered features plus spend_pace_ratio (built in src/data.py): the spend of the
-    # last 90 days against a quarter of the last 365 days, i.e. whether the customer is spending faster or slower
-    # than their usual pace. Remove it from this list to run without it.
     engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "spend_pace_ratio"]
     cap_quantiles: null
     log1p_columns: ["days_since_previous_purchase", "prior_purchase_count", "prior_mean_gap_days",
