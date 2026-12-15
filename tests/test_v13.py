@@ -1,9 +1,15 @@
 """Temporal safeguards for the repurchase classifier. Run with unittest discover."""
 import unittest
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import yaml
+
+from predict import main as predict_main, prediction_paths
 
 from src.data import LABEL, add_candidate_features
 from src.evaluate import evaluate_folds
@@ -53,3 +59,48 @@ class Version13Tests(unittest.TestCase):
         self.assertAlmostEqual(table.loc[0, "threshold"], 0.3)
         self.assertAlmostEqual(table.loc[0, "f1"], 2 / 3)
         self.assertAlmostEqual(final, 0.5)
+
+
+class PredictionPathTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.source = self.root / "test.csv"
+        self.orders = self.root / "orders.csv"
+        self.submission = self.root / "official.csv"
+        self.spend = self.root / "official_spend.csv"
+        self.config = {
+            "data": {"test_path": str(self.source), "train_path": str(self.root / "train.csv"),
+                     "customers_path": str(self.root / "customers.csv")},
+            "output": {"model_path": str(self.root / "model.joblib"), "submission_path": str(self.submission),
+                       "regression_predictions_path": str(self.spend)},
+        }
+
+    def test_custom_exports_leave_official_paths_reserved(self):
+        self.assertEqual(prediction_paths(self.config), (self.source, self.submission, self.spend))
+        self.assertEqual(prediction_paths(self.config, self.orders),
+                         (self.orders, self.root / "orders_predictions.csv", self.root / "orders_predictions_regression.csv"))
+        out = self.root / "forecast.csv"
+        self.assertEqual(prediction_paths(self.config, self.source, out)[2], self.root / "forecast_regression.csv")
+        other = self.root / "spend.csv"
+        self.assertEqual(prediction_paths(self.config, self.orders, out, other), (self.orders, out, other))
+
+    def test_output_collisions_are_rejected(self):
+        out = self.root / "out.csv"
+        for a, b in [(self.submission, None), (self.spend, None), (out, self.submission), (out, self.spend),
+                     (self.orders, None), (out, self.orders), (out, self.source), (out, self.root / "dir/../out.csv")]:
+            with self.subTest(outputs=(a, b)), self.assertRaises(ValueError):
+                prediction_paths(self.config, self.orders, a, b)
+
+    def test_missing_model_never_pairs_fresh_decisions_with_stale_spend(self):
+        config_path = self.root / "config.yaml"
+        config_path.write_text(yaml.safe_dump(self.config), encoding="utf-8")
+        self.submission.write_text("prior decisions", encoding="utf-8")
+        self.spend.write_text("prior spend", encoding="utf-8")
+        with patch("predict.load_artifacts", return_value={"bundle": {}, "regression": None}), \
+                patch("sys.stderr", new_callable=StringIO) as stderr, self.assertRaises(SystemExit):
+            predict_main(["--config", str(config_path)])
+        self.assertIn("No files were written", stderr.getvalue())
+        self.assertEqual(self.submission.read_text(encoding="utf-8"), "prior decisions")
+        self.assertEqual(self.spend.read_text(encoding="utf-8"), "prior spend")

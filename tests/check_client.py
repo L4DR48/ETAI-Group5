@@ -10,7 +10,7 @@ c) a returning and a new customer (an ID not in train.csv) get a result without 
 d) predict_batch: two rows of the same customer give what each gives alone (rows never use each other),
    and the whole of test.csv in one call equals predicting each row in its own call.
 e) explain_purchase groups SHAP contributions by original variable (with a stand-in src/explain.py).
-f) app.py starts, loads an example and predicts without exceptions (streamlit AppTest).
+f) app.py distinguishes conditional and expected spend, and counts purchases and customers separately.
 g) the short category names ("Payment 7") are only shown: the form sends the original train.csv label, whose
    number is the one clean_transactions keeps, so the model gets exactly the same input.
 """
@@ -128,20 +128,40 @@ print(f"   start: exceptions {len(app.exception)} | title: {app.title[0].value}"
 app.button(key="example_high").click().run()
 app.button(key="FormSubmitter:purchase-Predict").click().run()
 values = {m.label: m.value for m in app.metric}
-print(f"   example + Predict: exceptions {len(app.exception)} | metrics: "
-      f"{ {k: values[k] for k in ['Probability', 'Decision', 'Expected spend']} }")
+assert not app.exception, app.exception
 example_id = config["client"]["examples"]["high"]
 expected = predict(test[test["ID"] == example_id], train, customers, bundle, horizon, smoothing)["probability"].iloc[0]
-print(f"   example {example_id}: predict.py gives {expected:.0%} -> same as the app: {values['Probability'] == f'{expected:.0%}'}")
+assert values["Probability"] == f"{expected:.2%}"
+print(f"   example {example_id} matches predict.py at {values['Probability']}")
+if artifacts["regression"] is not None:
+    app.button(key="example_low").click().run()
+    app.button(key="FormSubmitter:purchase-Predict").click().run()
+    assert not app.exception, app.exception
+    values = {m.label: m.value for m in app.metric}
+    low = full.set_index("ID").loc[config["client"]["examples"]["low"]]
+    assert values["Spend if they return"] == f"{low['spend']:,.2f} EUR"
+    assert values["Expected spend"] == f"{low['probability'] * low['spend']:,.2f} EUR"
+    print(f"   if they return {values['Spend if they return']} | expected {values['Expected spend']}")
 app.radio(key="customer_kind").set_value("New").run()
 app.button(key="FormSubmitter:purchase-Predict").click().run()
 print(f"   new customer + Predict: exceptions {len(app.exception)} | probability {[m.value for m in app.metric][0]} | "
       f"info: {[i.value for i in app.info][:1]}")
-for page in ["Batch file", "About the model"]:
-    app.sidebar.radio[0].set_value(page).run()
-    print(f"   page '{page}': exceptions {len(app.exception)} | title: {app.title[0].value}")
-for exception in app.exception:
-    print(exception.value)
+app.sidebar.radio[0].set_value("Batch file").run()
+app.file_uploader[0].upload("test.csv", (ROOT / config["data"]["test_path"]).read_bytes(), "text/csv").run()
+assert not app.exception, app.exception
+values = {m.label: m.value for m in app.metric}
+assert values["Purchases"] == str(len(test))
+assert values["Distinct customers"] == str(test["customer_id"].nunique())
+summary = app.dataframe[0].value
+assert summary["purchases"].sum() == len(test)
+if artifacts["regression"] is not None:
+    assert values["Mean expected spend"] == f"{full['expected_value'].mean():,.2f} EUR"
+    grouped = test.assign(segment=full["segment"], weighted=full["expected_value"]).groupby("segment")
+    np.testing.assert_array_equal(summary["distinct_customers"], grouped["customer_id"].nunique())
+    np.testing.assert_allclose(summary["mean_expected_spend"], grouped["weighted"].mean())
+print("   batch", values)
+app.sidebar.radio[0].set_value("About the model").run()
+assert not app.exception, app.exception
 
 print("\ng) short category names: shown in the app, but the model still gets the original label")
 levels = category_levels(train)

@@ -16,7 +16,7 @@ import streamlit as st
 import yaml
 
 from src.client import (ACTIONS, NOT_RECORDED, category_levels, category_name, category_number, compare_to_train,
-                        customer_purchases, explain_purchase, load_artifacts, predict_batch, predict_one)
+                        customer_purchases, explain_purchase, load_artifacts, predict_batch, predict_one, purchase_summary)
 from src.data import CATEGORICALS
 
 st.set_page_config(page_title="Repeat purchase predictor", layout="wide")
@@ -160,7 +160,7 @@ def new_purchase_page():
         st.session_state.setdefault(key, value)
 
     st.title("New purchase")
-    st.caption("Probability that the customer buys again in the next 90 days, the decision and the expected spend.")
+    st.caption("Predict the chance of a repeat purchase and spending over the next 90 days.")
     left, right = st.columns([5, 7], gap="large")
 
     with left:
@@ -203,11 +203,15 @@ def new_purchase_page():
 
 def show_result(result):
     probability, threshold = result["probability"], result["threshold"]
-    metrics = st.columns(3)
-    metrics[0].metric("Probability", f"{probability:.0%}")
+    metrics = st.columns(2)
+    metrics[0].metric("Probability", f"{probability:.2%}")
     metrics[1].metric("Decision", "Will return" if result["decision"] else "Won't return")
-    metrics[2].metric("Expected spend", "Not yet" if result["spend"] is None else f"{result['spend']:,.0f} EUR",
-                      help="Spend in the next 90 days if the customer returns. Not yet: the spend model is not available yet.")
+    if result["spend"] is not None:
+        amounts = st.columns(2)
+        amounts[0].metric("Spend if they return", f"{result['spend']:,.2f} EUR")
+        amounts[1].metric("Expected spend", f"{result['expected_value']:,.2f} EUR")
+        st.caption("Expected spend multiplies spend if they return by the unrounded return probability. "
+                   "If they do not return, their spend is zero.")
 
     # Probability bar, with the decision threshold as a vertical line
     fig = go.Figure(go.Bar(x=[probability], y=[""], orientation="h", width=0.5,
@@ -267,8 +271,15 @@ def show_tabs(result):
         explanation = (result["explanation"] if which == "Repeat model"
                        else explain_purchase(row, artifacts, model="spend"))
         if explanation is None:
-            st.info("Explanations will appear here once src/explain.py is in place.")
+            trainer = "main_regression.py" if which == "Spend model" else "main.py"
+            st.info(f"Explanations are unavailable. Run python {trainer} to refresh the model and its training sample.")
         else:
+            if which == "Spend model":
+                st.caption(f"SHAP contributions and LIME weights explain {explanation['units']} if the customer returns.")
+                if explanation["prediction"] < 0:
+                    st.caption("The model gave a negative estimate. The final spend is set to zero.")
+                if explanation["lime"] is None:
+                    st.info("Run python main_regression.py to save the training sample needed for LIME.")
             top = explanation["contributions"].head(8).iloc[::-1]
             fig = go.Figure(go.Waterfall(orientation="h", y=top["feature"], x=top["contribution"],
                                          increasing=dict(marker_color=RETURN), decreasing=dict(marker_color=RISK)))
@@ -293,6 +304,22 @@ def show_tabs(result):
         segment_map(result)
 
 
+def show_purchase_summary(purchases, predictions, show_actions=False):
+    summary = purchase_summary(purchases, predictions)
+    if show_actions:
+        summary["action"] = summary.index.map(ACTIONS)
+    st.dataframe(summary, width="stretch", column_config={
+        "purchases": "Purchases", "distinct_customers": "Distinct customers",
+        "mean_probability": st.column_config.NumberColumn("Mean probability", format="percent"),
+        "mean_expected_spend": st.column_config.NumberColumn("Mean expected spend", format="%.2f EUR"),
+        "action": "Suggested action",
+    })
+    st.caption("Each customer counts once per group and can appear in several groups.")
+    if "mean_expected_spend" in summary:
+        st.caption("Each amount is an average per purchase. A customer's 90-day forecasts can overlap, "
+                   "so adding them could count the same future spending twice.")
+
+
 def segment_map(result):
     predictions = test_predictions()
     threshold = result["threshold"]
@@ -308,26 +335,24 @@ def segment_map(result):
         st.caption("Solid line = decision threshold; dashed line = this purchase.")
         return
     cuts = artifacts["cuts"]
+    hover = ("<br>Return probability %{x:.2%}<br>Spend if they return %{y:,.2f} EUR"
+             "<br>Expected spend %{customdata[1]:,.2f} EUR<extra></extra>")
     fig = go.Figure(go.Scatter(x=predictions["probability"], y=predictions["spend"], mode="markers",
                                marker=dict(color=PRIMARY, size=6, opacity=0.45), customdata=predictions[["ID", "expected_value"]],
-                               hovertemplate="ID %{customdata[0]}<br>probability %{x:.0%}<br>spend %{y:,.0f} EUR"
-                                             "<br>expected %{customdata[1]:,.0f} EUR<extra></extra>", name="test.csv"))
+                               hovertemplate="ID %{customdata[0]}" + hover, name="test.csv"))
     fig.add_trace(go.Scatter(x=[result["probability"]], y=[result["spend"]], mode="markers", name="this purchase",
+                             customdata=[[result["row"]["ID"], result["expected_value"]]], hovertemplate="This purchase" + hover,
                              marker=dict(color=RISK, size=16, symbol="star", line=dict(color="white", width=1))))
     fig.add_vline(x=cuts["probability"], line_color=GREY, line_dash="dot")
     fig.add_hline(y=cuts["spend"], line_color=GREY, line_dash="dot")
     fig.update_xaxes(range=[0, 1], tickformat=".0%", title_text="probability of returning")
     fig.update_yaxes(title_text="spend if they return (EUR)")
     st.plotly_chart(plot_layout(fig, 420), width="stretch")
-    st.caption(f"Dotted lines: threshold {cuts['probability']:.2f} and median spend of returning customers "
-               f"({cuts['spend']:,.0f} EUR). Every point is a test.csv purchase.")
-    by_segment = (predictions.groupby("segment")
-                  .agg(customers=("ID", "size"), expected_spend=("expected_value", "sum"))
-                  .reindex(list(ACTIONS)).fillna(0))
-    by_segment["action"] = [ACTIONS[s] for s in by_segment.index]
-    by_segment["customers"] = by_segment["customers"].astype(int)
-    by_segment["expected_spend"] = by_segment["expected_spend"].map(lambda v: f"{v:,.0f} EUR")
-    st.dataframe(by_segment, width="stretch")
+    purchases = test_purchases()
+    st.caption(f"The dotted lines mark the return threshold ({cuts['probability']:.2f}) and the spend cutoff "
+               f"({cuts['spend']:,.0f} EUR). The dots represent {len(purchases):,} purchases from "
+               f"{purchases['customer_id'].nunique():,} distinct customers in test.csv.")
+    show_purchase_summary(purchases, predictions, show_actions=True)
 
 
 # --- Page: batch file -----------------------------------------------------------------------------
@@ -344,22 +369,31 @@ def batch_page():
     if missing:
         st.error(f"The file needs these columns: {', '.join(missing)}.")
         return
+    if new.empty:
+        st.info("Upload a file with at least one purchase.")
+        return
     predictions = predict_batch(new, artifacts)
     has_spend = artifacts["regression"] is not None
-    if not has_spend:                                   # no spend model yet: drop the empty spend columns
-        predictions = predictions.drop(columns=["spend", "expected_value", "segment"])
-    group = predictions["segment"] if has_spend else predictions["decision"].map({True: "Will return", False: "Won't return"})
-    summary = predictions.groupby(group.rename("segment" if has_spend else "decision")).agg(
-        purchases=("ID", "size"), mean_probability=("probability", "mean"),
-        **({"expected_spend": ("expected_value", "sum")} if has_spend else {}))
-    cols = st.columns(3)
+    cols = st.columns(4 if has_spend else 3)
     cols[0].metric("Purchases", len(predictions))
-    cols[1].metric("Predicted to return", f"{predictions['decision'].mean():.0%}")
-    cols[2].metric("Expected spend", f"{predictions['expected_value'].sum():,.0f} EUR" if has_spend else "Not yet")
+    cols[1].metric("Distinct customers", new["customer_id"].nunique())
+    cols[2].metric("Predicted to return", f"{predictions['decision'].mean():.0%}")
+    if has_spend:
+        cols[3].metric("Mean expected spend", f"{predictions['expected_value'].mean():,.2f} EUR",
+                       help="Average probability-weighted spend per purchase over the next 90 days.")
     st.markdown("**By segment**" if has_spend else "**By decision**")
-    st.dataframe(summary, width="stretch")
+    show_purchase_summary(new, predictions)
     st.markdown("**Every purchase**")
-    st.dataframe(predictions, hide_index=True, width="stretch")
+    if has_spend:
+        st.caption("In the CSV, spend is the amount if the customer returns. "
+                   "expected_value is that amount multiplied by the probability of returning.")
+    else:
+        predictions = predictions.drop(columns=["spend", "expected_value", "segment"])
+    st.dataframe(predictions, hide_index=True, width="stretch", column_config={
+        "probability": st.column_config.NumberColumn("Return probability", format="percent"),
+        "spend": st.column_config.NumberColumn("Spend if they return", format="%.2f EUR"),
+        "expected_value": st.column_config.NumberColumn("Expected spend", format="%.2f EUR"),
+    })
     st.download_button("Download the predictions (CSV)", predictions.to_csv(index=False), "predictions.csv",
                        "text/csv", type="primary")
 

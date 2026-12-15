@@ -53,20 +53,21 @@ def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top
     trials = trials.rename(columns=lambda c: c.replace("params_", "").replace("user_attrs_", ""))
     trials = trials.rename(columns={"number": "trial", "value": f"mean {selection_metric}"})
     inner, outer = nested_scores["inner_best"].mean(), nested_scores["validation"].mean()
-    best_first = not higher_is_better(selection_metric)
+    lower_is_better = not higher_is_better(selection_metric)
+    optimism = outer - inner if lower_is_better else inner - outer
     lines = [
         f"Tuning on the whole development set ({len(study.trials)} Optuna trials, metric: {selection_metric}, "
-        f"{'lower' if best_first else 'higher'} is better)",
+        f"{'lower' if lower_is_better else 'higher'} is better)",
         f"Best hyperparameters: {study.best_params}",
-        f"Best mean CV score:   {study.best_value:,.3f}  (the best over all trials -- optimistic)",
+        f"Best mean CV score:   {study.best_value:,.3f}  (used for selection)",
         "",
-        f"Top {top} trials:",
-        trials.sort_values(f"mean {selection_metric}", ascending=best_first).head(top)
+        f"Top {min(top, len(trials))} trials:",
+        trials.sort_values(f"mean {selection_metric}", ascending=lower_is_better).head(top)
               .to_string(index=False, float_format=lambda v: f"{v:,.3f}"),
         "",
         "Optimism check (nested CV):",
         f"  tuning score inside the outer folds (inner_best) mean = {inner:,.3f}",
         f"  honest score on the outer folds (validation)     mean = {outer:,.3f}",
-        f"  optimism = {abs(outer - inner):,.3f}   -> report the honest one",
+        f"  signed optimism = {optimism:+,.3f} (positive when inner scores look better)",
     ]
     return "\n".join(lines)

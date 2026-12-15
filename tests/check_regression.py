@@ -11,6 +11,7 @@ d) the spend of a row in the file is the one the client interface gives for the 
    for 10 returners, a customer without history among them. "Equal" means up to 1e-6 EUR: the forests add their
    trees in parallel, so two calls differ in the last digits of a float.
 e) without a spend model the regression file is refused with a clear error, not written with empty spends.
+f) the app explains spend with SHAP and LIME using only a training sample.
 """
 import sys
 from pathlib import Path
@@ -23,7 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))                         # so "src" and predict.py can be imported
 from predict import predict
 from src.cleaning import SPEND, TARGET
-from src.client import load_artifacts, predict_batch, predict_one, regression_predictions
+from src.client import explain_purchase, load_artifacts, predict_batch, predict_one, regression_predictions
+from src.validation import prepare_raw, spend_targets
 
 TOLERANCE = 1e-6                                      # EUR, see d)
 
@@ -79,6 +81,23 @@ try:
     check("a missing spend model raises an error", False)
 except ValueError:
     check("a missing spend model raises an error", True)
+
+print("f) regression explanations use only training returners")
+bundle = artifacts["regression"]
+background = bundle.get("background")
+eligible = spend_targets(prepare_raw(artifacts["history"])).dropna().index
+check("training sample saved without targets",
+      background is not None and not background.empty and background.index.isin(eligible).all()
+      and list(background.columns) == list(bundle["features"]) and not {TARGET, SPEND}.intersection(background))
+if background is not None:
+    for label, purchase in (("predicted returner", rows[0]), ("new customer", rows[-1])):
+        result = predict_one(purchase, artifacts)
+        explanation = explain_purchase(result["row"], artifacts, model="spend")
+        check(f"{label} has SHAP and LIME", explanation is not None and explanation["lime"] is not None)
+        if explanation is not None:
+            output = explanation["base_value"] + explanation["contributions"]["contribution"].sum()
+            euros = max(0., np.expm1(output) if bundle.get("log_target") else output)
+            check(f"{label} SHAP values reconstruct spend", np.isclose(euros, result["spend"], rtol=1e-5, atol=0.01))
 
 print("\nAll checks passed." if not failures else f"\n{len(failures)} check(s) failed: {failures}")
 sys.exit(1 if failures else 0)

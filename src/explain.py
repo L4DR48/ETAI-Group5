@@ -2,7 +2,7 @@
 
 Two kinds of use:
 
-1. main.py, after the final refit (explain.enabled in config.yaml):
+1. main.py and main_regression.py after the final refit:
      explain_global  -> permutation importance on the time-based folds, SHAP bar and beeswarm,
                         both rankings side by side (rankings.png), and the rankings as text
      explain_rows    -> for each chosen purchase: SHAP waterfall, LIME plot, both side by side
@@ -16,7 +16,7 @@ Two kinds of use:
      lime_rules(pipeline, X, background) -> (DataFrame[rule, weight], fidelity R²)
 
 `background` is a sample of cleaned training rows (model inputs, what predictors() returns):
-main.py saves 200 of them in the bundle as bundle["background"]. SHAP measures every
+Both trainers save training examples in bundle["background"]. SHAP measures every
 contribution against it ("compared with an average purchase") and LIME samples around it.
 
 Differences from the class notebook, for this project:
@@ -38,6 +38,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.base import clone, is_classifier
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import get_scorer
 
 MISSING = "(missing)"                                   # LIME's code for a missing category
@@ -124,6 +125,12 @@ def shap_explanation(pipeline, X: pd.DataFrame, background: pd.DataFrame = None,
     Z = model_input(pipeline, X)
     B = None if background is None else model_input(pipeline, _sample(background, n_background, random_state))
     units = "probability" if classifier else "prediction"
+    if B is not None and isinstance(model, (LinearRegression, Ridge)):
+        # Exact effects for linear spend models, using only training returners as reference.
+        masker = shap.maskers.Independent(B.to_numpy(dtype=float), max_samples=len(B))
+        explanation = shap.LinearExplainer(model, masker)(Z)
+        explanation.feature_names = list(Z.columns)
+        return explanation, units
     try:
         if B is not None:
             explainer = shap.TreeExplainer(model, data=B, model_output="probability" if classifier else "raw")
@@ -135,8 +142,8 @@ def shap_explanation(pipeline, X: pd.DataFrame, background: pd.DataFrame = None,
         explanation = explainer(Z, check_additivity=False)
     except Exception:                                   # a model TreeExplainer doesn't support
         if B is None:
-            raise ValueError("This model needs a background to be explained: rerun main.py so the "
-                             "model bundle has 'background'.")
+            trainer = "main.py" if classifier else "main_regression.py"
+            raise ValueError(f"This model needs a background sample. Rerun {trainer} to save one.")
         columns = list(Z.columns)
         if classifier:
             def predict(z):
@@ -187,7 +194,7 @@ def grouped_explanation(explanation, X: pd.DataFrame, features):
 
 # --- LIME --------------------------------------------------------------------------------------
 
-def _lime_setup(pipeline, background: pd.DataFrame, columns: list, random_state=None):
+def _lime_setup(pipeline, background: pd.DataFrame, columns: list, random_state=None, purchase=None):
     """LIME needs numbers: categories become codes (a missing category is its own code) and
     numeric gaps are filled with the median, since LIME can't sample gaps. Returns the
     explainer, encode(X) -> array, and predict(array) -> model output, which turns the codes
@@ -195,8 +202,18 @@ def _lime_setup(pipeline, background: pd.DataFrame, columns: list, random_state=
     from lime.lime_tabular import LimeTabularExplainer
 
     categorical = categorical_columns(pipeline, background)
+    # LIME needs finite values. For a spend explanation, preserve missing numeric
+    # inputs as a separate category so the pipeline can apply its own imputation.
+    missing_numeric = [] if purchase is None else [
+        col for col in columns if col not in categorical and pd.isna(purchase[col])]
+    categorical = categorical + missing_numeric
     categories = {col: sorted(background[col].dropna().astype(str).unique()) + [MISSING] for col in categorical}
-    medians = background[columns].drop(columns=categorical).apply(pd.to_numeric, errors="coerce").median()
+    if purchase is not None:
+        # Keep unseen levels when explaining the purchase. Only training levels are sampled.
+        for col in categorical:
+            if pd.notna(purchase[col]) and str(purchase[col]) not in categories[col]:
+                categories[col].append(str(purchase[col]))
+    medians = background[columns].drop(columns=categorical).apply(pd.to_numeric, errors="coerce").median().fillna(0)
 
     def encode(X):
         out = X[columns].copy()
@@ -215,6 +232,8 @@ def _lime_setup(pipeline, background: pd.DataFrame, columns: list, random_state=
         for col in categorical:
             levels = [categories[col][int(round(code))] for code in X[col]]
             X[col] = pd.array([pd.NA if level == MISSING else level for level in levels], dtype="string")
+            if col in missing_numeric:
+                X[col] = pd.to_numeric(X[col], errors="coerce").astype(float)
         for col in columns:
             if col not in categorical and pd.api.types.is_integer_dtype(dtypes[col]):
                 X[col] = X[col].round().astype(dtypes[col])
@@ -237,6 +256,14 @@ def lime_explanations(pipeline, background: pd.DataFrame, X_rows: pd.DataFrame, 
     samples purchases around the row (spread taken from `background`), asks the whole pipeline
     for their output and fits a small weighted linear model with `num_features` features."""
     columns = list(X_rows.columns)
+    if not is_classifier(pipeline):
+        explanations = []
+        for i in range(len(X_rows)):
+            purchase = X_rows.iloc[[i]]
+            explainer, encode, predict = _lime_setup(pipeline, background, columns, random_state, purchase.iloc[0])
+            explanations.append(explainer.explain_instance(encode(purchase)[0], predict, num_features=num_features,
+                                                           num_samples=num_samples))
+        return explanations
     explainer, encode, predict = _lime_setup(pipeline, background, columns, random_state)
     return [explainer.explain_instance(row, predict, num_features=num_features, num_samples=num_samples)
             for row in encode(X_rows)]
@@ -298,6 +325,14 @@ def permutation_importances(pipeline, folds, scoring: str = "roc_auc", columns: 
 
 # --- Plots ------------------------------------------------------------------------------------
 
+def _importance_label(metric):
+    if metric == "neg_root_mean_squared_error":
+        return "increase in RMSE (EUR)"
+    if metric == "neg_mean_absolute_error":
+        return "increase in MAE (EUR)"
+    return f"drop in {metric}"
+
+
 def plot_rankings(table: pd.DataFrame, metric: str, units: str, path: str, top: int = 20) -> None:
     """Both global rankings side by side, same feature order: permutation importance (mean ±
     std over the folds) and mean |SHAP| (one-hot levels summed into their variable)."""
@@ -305,7 +340,7 @@ def plot_rankings(table: pd.DataFrame, metric: str, units: str, path: str, top: 
     fig, (left, right) = plt.subplots(1, 2, sharey=True, figsize=(12, 0.35 * len(table) + 1.8))
     left.barh(table.index, table["importance"].fillna(0), xerr=table["std"].fillna(0), color="#2a78d6")
     left.axvline(0, color="grey", linewidth=0.8)
-    left.set_xlabel(f"drop in {metric} when the column is shuffled")
+    left.set_xlabel(f"{_importance_label(metric)} when the column is shuffled")
     left.set_title("Permutation importance: helps the model be right")
     right.barh(table.index, table["mean_abs_shap"].fillna(0), color="#eb6834")
     right.set_xlabel(f"mean |SHAP| ({units}; empty = not given to the model)")
@@ -324,20 +359,26 @@ def plot_row(row_id, prediction: float, base_value: float, contributions: pd.Ser
     rules = pd.Series(dict(lime.as_list()))[::-1]
     fig, (left, right) = plt.subplots(1, 2, figsize=(13, 0.45 * max(len(top), len(rules)) + 1.8))
     bars = left.barh(top.index, top.values, color=np.where(top.values > 0, "#d6336c", "#2a78d6"))
-    left.bar_label(bars, fmt="%+.3f", padding=3)
+    amount = units == "spend in EUR"
+    number = "%+.2f" if amount else "%+.3f"
+    left.bar_label(bars, fmt=number, padding=3, fontsize=9)
     left.axvline(0, color="grey", linewidth=0.8)
     left.set_xlabel(f"contribution ({units})")
-    left.set_title(f"SHAP: average purchase {base_value:.2f} -> this purchase {prediction:.2f}")
+    left.set_title(f"SHAP  ·  Reference {base_value:,.2f}  →  Estimate {prediction:,.2f}", fontsize=11)
     bars = right.barh(rules.index, rules.values, color=np.where(rules.values > 0, "#2f9e44", "#e03131"))
-    right.bar_label(bars, fmt="%+.3f", padding=3)
+    right.bar_label(bars, fmt=number, padding=3, fontsize=9)
     right.axvline(0, color="grey", linewidth=0.8)
-    right.set_xlabel("weight in LIME's local linear model")
-    right.set_title(f"LIME: local model {np.ravel(lime.local_pred)[0]:.2f}, fidelity R2 {lime.score:.2f}")
+    right.set_xlabel(f"Local coefficient ({units})")
+    warning = "  ·  Weak fit" if lime.score < 0.3 else ""
+    right.set_title(f"LIME  ·  {np.ravel(lime.local_pred)[0]:,.2f}  ·  R² {lime.score:.2f}{warning}",
+                    fontsize=11, color="#a53626" if warning else "#222222")
     for ax in (left, right):
-        ax.margins(x=0.25)
-    fig.suptitle(f"Purchase {row_id}: {units} {prediction:.2f}", fontweight="bold")
+        # Leave space for signed amounts on both ends, including negative-only effects.
+        ax.margins(x=0.40 if amount else 0.30)
+        ax.locator_params(axis="x", nbins=5)
+    fig.suptitle(f"Purchase {row_id}  ·  {units} {prediction:,.2f}", fontweight="bold")
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -349,7 +390,21 @@ def _fmt(value):
     return str(value)
 
 
-# --- What main.py calls --------------------------------------------------------------------------
+# --- Reports for the two training scripts -------------------------------------------------------
+
+
+def _report_settings(pipeline, config):
+    settings = config.get("explain") or {}
+    if is_classifier(pipeline):
+        return settings, False
+    regression = config.get("regression") or {}
+    settings = {**settings, "scoring": "neg_root_mean_squared_error", **(regression.get("explain") or {})}
+    return settings, bool(regression.get("log_target"))
+
+
+def spend_units(log_target):
+    return "log1p(spend in EUR)" if log_target else "spend in EUR"
+
 
 def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str,
                    X_explain: pd.DataFrame = None) -> str:
@@ -365,18 +420,28 @@ def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str,
     """
     import shap
 
-    settings = config.get("explain") or {}
+    settings, log_target = _report_settings(pipeline, config)
     seed = settings.get("random_state")
     scoring = settings.get("scoring", "roc_auc")
     os.makedirs(out_dir, exist_ok=True)
     features = list(X.columns)
 
-    importances = permutation_importances(pipeline, folds, scoring, features, settings.get("groups"),
+    estimator = pipeline
+    if not is_classifier(pipeline):
+        # Refit on each fold in the same units as training and score nonnegative euros.
+        from functools import partial
+        from sklearn.compose import TransformedTargetRegressor
+        from src.evaluate_regression import to_euros, to_model_scale
+        estimator = TransformedTargetRegressor(regressor=pipeline, func=partial(to_model_scale, log_target=log_target),
+                                               inverse_func=partial(to_euros, log_target=log_target))
+    importances = permutation_importances(estimator, folds, scoring, features, settings.get("groups"),
                                           settings.get("n_repeats", 5), seed)
     explained = X if X_explain is None else X_explain
     sample = _sample(explained, settings.get("n_rows", 1000), seed)
     source = "training rows" if X_explain is None else "unseen rows (test.csv)"
     explanation, units = shap_explanation(pipeline, sample, X, settings.get("n_background", 100), seed)
+    if not is_classifier(pipeline):
+        units = spend_units(log_target)
     grouped = grouped_explanation(explanation, sample, features)
     mean_abs_shap = pd.Series(np.abs(grouped.values).mean(axis=0), index=grouped.feature_names)
 
@@ -384,13 +449,15 @@ def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str,
     ax = singles["importance"].head(20)[::-1].plot.barh(xerr=singles["std"].head(20)[::-1], color="#2a78d6",
                                                         figsize=(8, 6))
     ax.axvline(0, color="grey", linewidth=0.8)
-    ax.set_xlabel(f"drop in {scoring} when the column is shuffled")
+    ax.set_xlabel(f"{_importance_label(scoring)} when the column is shuffled")
     ax.set_title("Permutation importance (validation rows of each time-based fold)")
     plt.tight_layout()
     plt.savefig(os.path.join(out_dir, "permutation_importance.png"), dpi=150)
     plt.close("all")
     for name, plot in [("shap_bar", shap.plots.bar), ("shap_beeswarm", shap.plots.beeswarm)]:
         plot(grouped, max_display=15, show=False)
+        if not is_classifier(pipeline):
+            plt.gcf().axes[0].set_xlabel(f"{'Mean absolute SHAP value' if name == 'shap_bar' else 'SHAP value'} ({units})")
         plt.tight_layout()
         plt.savefig(os.path.join(out_dir, f"{name}.png"), dpi=150)
         plt.close("all")
@@ -402,7 +469,7 @@ def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str,
     top_pi = list(singles.index[:3])
     top_shap = list(mean_abs_shap.sort_values(ascending=False).index[:3])
     return ("\nGlobal explanations of the final model\n"
-            f"Permutation importance: drop in {scoring} on the validation rows of each time-based fold "
+            f"Permutation importance: {_importance_label(scoring)} on the validation rows of each time-based fold "
             f"({len(folds)} folds x {settings.get('n_repeats', 5)} shuffles; groups shuffled together).\n"
             f"mean |SHAP|: average change in the {units}, on {len(sample)} {source} "
             "(one-hot levels summed into their variable; empty = not given to the model).\n"
@@ -413,9 +480,8 @@ def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str,
 
 
 def choose_rows(pipeline, X: pd.DataFrame, ids=None, random_state=None) -> pd.DataFrame:
-    """The purchases to explain: the IDs in explain.ids that are in X (main.py: test.csv IDs); with
-    none given (or none found), one with a high probability and one with a low one (the 90th and
-    10th percentiles of the model's probabilities on X)."""
+    """Select the requested IDs, or examples near the 90th and 10th percentiles of
+    predicted return probability or spend, depending on the fitted model."""
     ids = [i for i in (ids or []) if i in X.index]
     if ids:
         return X.loc[ids]
@@ -437,12 +503,14 @@ def explain_rows(pipeline, X: pd.DataFrame, rows: pd.DataFrame, config: dict, ou
 
     if rows.empty:
         return ""
-    settings = config.get("explain") or {}
+    settings, log_target = _report_settings(pipeline, config)
     seed = settings.get("random_state")
     os.makedirs(out_dir, exist_ok=True)
     features = list(X.columns)
 
     explanation, units = shap_explanation(pipeline, rows, X, settings.get("n_background", 100), seed)
+    if not is_classifier(pipeline):
+        units = spend_units(log_target)
     grouped = grouped_explanation(explanation, rows, features)
     limes = lime_explanations(pipeline, X, rows, settings.get("lime_num_features", 5),
                               settings.get("lime_num_samples", 5000), seed)
@@ -458,6 +526,8 @@ def explain_rows(pipeline, X: pd.DataFrame, rows: pd.DataFrame, config: dict, ou
         plt.savefig(os.path.join(out_dir, f"shap_waterfall_{row_id}.png"), dpi=150, bbox_inches="tight")
         plt.close("all")
         lime.as_pyplot_figure()
+        if not is_classifier(pipeline):
+            plt.xlabel(f"LIME coefficient ({units})")
         plt.tight_layout()
         plt.savefig(os.path.join(out_dir, f"lime_{row_id}.png"), dpi=150)
         plt.close("all")

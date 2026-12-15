@@ -10,11 +10,11 @@ from sklearn.ensemble import (
     RandomForestRegressor, VotingClassifier,
 )
 from sklearn.feature_selection import (
-    RFECV, SelectFdr, SelectFromModel, SelectorMixin, f_classif, f_regression, mutual_info_classif,
+    RFE, SelectFdr, SelectFromModel, SelectorMixin, f_classif, f_regression, mutual_info_classif,
     mutual_info_regression,
 )
 from sklearn.linear_model import Lasso, LinearRegression, LogisticRegression, Ridge
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import get_scorer, roc_auc_score
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
@@ -77,12 +77,14 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
       f_test        SelectFdr with the F-test (alpha 0.05, false discovery rate)
       mutual_info   columns whose mutual information with the target is above the mean
       random_forest SelectFromModel(random forest, threshold="mean"): above-average importance
-      rfe           RFECV with a linear model, using date-aligned folds with a label gap
+      rfe           RFE with a linear model, refitting preprocessing in each time split
     min_votes "majority" = len(voters) // 2 + 1. votes_ holds the votes per column (a pandas Series).
     If no column reaches min_votes, the column(s) with the most votes are kept.
     """
 
-    def __init__(self, voters=MULTI_VOTE_VOTERS, min_votes="majority", task="classification", random_state=None):
+    def __init__(self, voters=MULTI_VOTE_VOTERS, min_votes="majority", task="classification", random_state=None,
+                 preprocessing=None):
+        self.preprocessing = preprocessing
         self.voters = voters
         self.min_votes = min_votes
         self.task = task
@@ -98,7 +100,7 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
             return int(self.min_votes)
         raise ValueError(f"min_votes must be 'majority' or an int between 1 and {n_voters}, not {self.min_votes!r}")
 
-    def fit(self, X, y, *, cv=None):
+    def fit(self, X, y, *, cv=None, rfe_inputs=None):
         voters = list(self.voters)
         if len(voters) < 3:
             raise ValueError(f"MultiSelectorVote needs at least 3 voters, got {len(voters)}: {voters}")
@@ -108,13 +110,19 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
         if self.task not in ("classification", "regression"):
             raise ValueError(f"Unknown task: {self.task}. Options: classification, regression")
         self.required_votes()                                   # checks min_votes before the slow part
-        if "rfe" in voters and cv is None:
-            raise ValueError("The rfe voter needs date-based splits. Use selector_fit_params.")
+        if "rfe" in voters and (not cv or rfe_inputs is None or self.preprocessing is None):
+            raise ValueError("RFE requires date splits and unencoded inputs. Use build_pipeline with "
+                             "selector_fit_params or regression_selector_fit_params and the preprocessing settings.")
 
         names = np.asarray(X.columns, dtype=object) if hasattr(X, "columns") else \
             np.asarray([f"x{i}" for i in range(X.shape[1])], dtype=object)
         values = np.asarray(X, dtype=float)
-        ballots = {voter: self._vote(voter, values, np.asarray(y), cv) for voter in voters}
+        ballots = {}
+        for voter in voters:
+            if voter == "rfe":
+                ballots[voter] = self._rfe_vote(values, np.asarray(y), cv, rfe_inputs)
+            else:
+                ballots[voter] = self._vote(voter, values, np.asarray(y))
         self.ballots_ = pd.DataFrame(ballots, index=names)    # one True/False column per voter
         self.votes_ = self.ballots_.sum(axis=1).astype(int)
         self.n_features_in_ = X.shape[1]
@@ -122,7 +130,7 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
             self.feature_names_in_ = names
         return self
 
-    def _vote(self, voter, X, y, cv):
+    def _vote(self, voter, X, y):
         """The columns one selector votes for (a True/False array)."""
         classification = self.task == "classification"
         if voter == "f_test":
@@ -134,12 +142,35 @@ class MultiSelectorVote(SelectorMixin, BaseEstimator):
             forest = (RandomForestClassifier if classification else RandomForestRegressor)(
                 n_estimators=200, random_state=self.random_state, n_jobs=-1)
             return SelectFromModel(forest, threshold="mean").fit(X, y).get_support()
-        # rfe: drop 10% of the columns per step; the number kept is chosen by time-ordered CV
-        # A small, dense design: solve the Newton step directly. The default
-        # iterative solver hit its iteration limit on these differently scaled inputs.
+        raise ValueError(f"Unknown voter: {voter}")
+
+    def _rfe_split(self, x_train, x_val, y_train):
+        """Only this split's training rows determine imputation, scaling and encoding."""
+        prep = build_preprocessor(self.preprocessing, task=self.task)
+        return prep.fit_transform(x_train, y_train), prep.transform(x_val)
+
+    def _rfe_vote(self, X, y, cv, inputs):
+        """Choose the retained fraction on earlier windows, then refit RFE for this vote."""
+        classification = self.task == "classification"
         model = LogisticRegression(solver="newton-cholesky") if classification else LinearRegression()
-        scoring = "roc_auc" if classification else "neg_root_mean_squared_error"
-        return RFECV(model, step=0.1, cv=cv, scoring=scoring).fit(X, y).get_support()
+        scorer = get_scorer("roc_auc" if classification else "neg_root_mean_squared_error")
+        # One-hot widths can vary with the dates. Compare proportions rather than
+        # sharing a category vocabulary across splits. The first candidate keeps one column.
+        fractions = np.linspace(0, 1, 11)
+        scores = []
+        for (train, val), (raw_train, raw_val) in zip(cv, inputs, strict=True):
+            a, b = self._rfe_split(raw_train, raw_val, y[train])
+            fold_scores = {}
+            counts = np.maximum(1, np.rint(fractions * a.shape[1]).astype(int))
+            for count in np.unique(counts):
+                subset = RFE(model, n_features_to_select=int(count), step=0.1)
+                subset.fit(a, y[train])
+                fold_scores[count] = scorer(subset, b, y[val])
+            scores.append([fold_scores[count] for count in counts])
+        self.rfe_scores_ = pd.Series(np.mean(scores, axis=0), index=fractions)
+        self.rfe_fraction_ = float(self.rfe_scores_.idxmax())
+        keep = max(1, round(self.rfe_fraction_ * X.shape[1]))
+        return RFE(model, n_features_to_select=keep, step=0.1).fit(X, y).get_support()
 
     def _get_support_mask(self):
         votes = self.votes_.to_numpy()
@@ -488,13 +519,13 @@ def build_pipeline(preprocessing_config, model_config, selection_config=None, me
         if task == "regression" and selection_config.get("method", "vote") == "probe":
             raise ValueError("feature_selection.method 'probe' is for classification only (ProbeSelector "
                              "measures ROC AUC): use 'vote' or 'multi_vote' for the regression, or turn selection off")
-        steps.append(("select", build_selector(selection_config, task=task,
+        steps.append(("select", build_selector(selection_config, task=task, preprocessing=preprocessing_config,
                                                 categorical_features=preprocessing_config["categorical_features"])))
     steps.append(("model", build_model(model_config, task)))
     return Pipeline(steps, memory=memory)
 
 
-def build_selector(selection_config, task="classification", categorical_features=()):
+def build_selector(selection_config, task="classification", categorical_features=(), preprocessing=None):
     """The feature-selection step named by feature_selection.method: "vote" (VoteSelector, the
     default), "multi_vote" (MultiSelectorVote with feature_selection.voters) or "probe"
     (ProbeSelector with feature_selection.probe; `categorical_features` lets it group one-hot columns)."""
@@ -507,7 +538,7 @@ def build_selector(selection_config, task="classification", categorical_features
     if method == "multi_vote":
         return MultiSelectorVote(voters=tuple(selection_config.get("voters", MULTI_VOTE_VOTERS)),
                                  min_votes=selection_config.get("min_votes", "majority"), task=task,
-                                 random_state=selection_config.get("random_state"))
+                                 random_state=selection_config.get("random_state"), preprocessing=preprocessing)
     if method == "probe":
         probe = selection_config.get("probe") or {}
         return ProbeSelector(probe=probe.get("column", "random_noise"), n_repeats=probe.get("n_repeats", 10),

@@ -1,5 +1,8 @@
 """Run from the project root with python -m unittest discover -s tests."""
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -7,10 +10,12 @@ from sklearn.base import clone
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import RobustScaler
 
-from src.cleaning import TARGET, rebuild_rolling_spend
+from src.cleaning import SPEND, TARGET, rebuild_rolling_spend
 from src.data import mark_rolling_spend_missing, past_repeat_features
-from src.preprocessing import NumericPipeline
-from src.validation import time_folds
+from src.model import MultiSelectorVote
+from src.preprocessing import NEEDS_PAST_PURCHASES, NumericPipeline, build_preprocessor, load_config
+from src.results import regression_scoreboard, regression_verdict, save_regression_run
+from src.validation import Fold, regression_folds, regression_selector_fit_params, spend_targets, time_folds
 
 
 class HistoryTests(unittest.TestCase):
@@ -30,6 +35,111 @@ class HistoryTests(unittest.TestCase):
         pd.testing.assert_frame_equal(result, past_repeat_features(rows, labelled, smoothing=2))
         cold = past_repeat_features(rows, labelled.iloc[:0], smoothing=0)
         self.assertTrue(cold.past_repeat_rate.eq(0.5).all())
+
+    def test_spend_recovery_stops_at_each_training_boundary(self):
+        # ID 70 is recoverable only after the outcome of ID 10 has matured.
+        raw = pd.DataFrame({
+            "ID": [70, 50, 10, 90, 80], "customer_id": [1, 2, 1, 3, 4],
+            "purchase_date": pd.Timestamp("2022-01-01") + pd.to_timedelta([0, 5, 20, 110, 111], unit="D"),
+            "Total a Pagar": [12., 3., 25., 4., 7.], "prior_purchase_count": [0, 0, 1, 0, 0],
+            "prior_total_spend": [0., 0., 12., 0., 0.], TARGET: [1, 1, 0, 1, 1],
+            SPEND: [np.nan, 40., np.nan, 30., 80.],
+        })
+        inputs = raw.set_index("ID")[["Total a Pagar"]]
+        repeat = raw.set_index("ID")[TARGET]
+
+        def split(train, val):
+            return Fold(inputs.loc[train], repeat.loc[train], inputs.loc[val], repeat.loc[val])
+
+        cfg = {"label_horizon_days": 90}
+        full = spend_targets(raw)
+        self.assertEqual(full.at[70], 25.)
+        early, late = regression_folds([split([70, 50], [90]), split([70, 50, 10], [80])],
+                                       full, raw=raw, cv_config=cfg)
+        self.assertEqual(early.y_train.to_dict(), {50: 40.})
+        self.assertEqual(late.y_train.to_dict(), {70: 25., 50: 40.})
+        self.assertTrue(late.X_train.index.equals(late.y_train.index))
+        # An invoice exactly 90 days before validation has an unfinished label.
+        with self.assertRaisesRegex(ValueError, "mature"):
+            regression_folds([split([70, 50, 10], [90])], full, raw=raw, cv_config=cfg)
+
+    def test_inner_spend_scoring_respects_outer_training_labels(self):
+        raw = pd.DataFrame({
+            "ID": [11, 12, 13, 14, 15], "customer_id": [2, 1, 3, 1, 4],
+            "purchase_date": pd.Timestamp("2022-01-01") + pd.to_timedelta([0, 100, 105, 120, 210], unit="D"),
+            "Total a Pagar": [9., 7., 8., 50., 9.], "prior_purchase_count": [0, 0, 0, 1, 0],
+            "prior_total_spend": [0., 0., 0., 7., 0.], TARGET: [1, 1, 1, 0, 1],
+            SPEND: [10., np.nan, 30., np.nan, 20.],
+        })
+        x = raw.set_index("ID")[["Total a Pagar"]]
+        y = raw.set_index("ID")[TARGET]
+        kwargs = {"raw": raw, "cv_config": {"label_horizon_days": 90}}
+        full = spend_targets(raw)
+        self.assertEqual(full.at[12], 50.)
+        outer = Fold(x.iloc[:3], y.iloc[:3], x.iloc[4:], y.iloc[4:])
+        inner = Fold(x.iloc[:1], y.iloc[:1], x.iloc[1:3], y.iloc[1:3])
+        outer_fit, = regression_folds([outer], full, **kwargs)
+        inner_fit, = regression_folds([inner], outer_fit.y_train, **kwargs)
+        self.assertEqual(inner_fit.y_val.to_dict(), {13: 30.})
+
+    def test_spend_rfe_positions_follow_filtered_rows_and_verified_labels(self):
+        raw = pd.DataFrame({
+            "ID": np.arange(100, 140), "customer_id": np.arange(40),
+            "purchase_date": pd.date_range("2020-01-01", periods=40, freq="30D"),
+            "Total a Pagar": 10., "prior_purchase_count": 0, "prior_total_spend": 0.,
+            TARGET: np.tile([1, 0], 20), SPEND: np.tile([20., np.nan], 20),
+        })
+        # In the first split day 180 is eligible but the confirming invoice on day 210 is not.
+        raw.loc[6, SPEND] = np.nan
+        raw.loc[7, ["customer_id", "prior_purchase_count", "prior_total_spend"]] = [6, 1, 10.]
+        known = spend_targets(raw).dropna()
+        cfg = {"label_horizon_days": 90}
+        selection = {"enabled": True, "method": "multi_vote"}
+        params = regression_selector_fit_params(raw, known.index, cfg, selection)
+        dates = raw.set_index("ID").loc[known.index, "purchase_date"]
+        self.assertEqual(len(params["select__cv"]), 3)
+        for train, val in params["select__cv"]:
+            self.assertLess(dates.iloc[train].max() + pd.Timedelta(days=90), dates.iloc[val].min())
+        self.assertNotIn(106, known.index[params["select__cv"][0][0]])
+        self.assertIn(106, known.index[params["select__cv"][1][0]])
+        self.assertEqual(regression_selector_fit_params(raw, known.index, cfg, {"enabled": False}), {})
+
+    def test_rfe_preprocessing_never_sees_internal_validation_labels(self):
+        # The outer encoder legitimately uses these labels at refit. RFE must
+        # learn its own encoder before it scores a candidate on the later rows.
+        rng = np.random.default_rng(42)
+        X = pd.DataFrame(rng.uniform(1, 10, (40, len(NEEDS_PAST_PURCHASES))),
+                         columns=list(NEEDS_PAST_PURCHASES))
+        X["prior_purchase_count"] = 4
+        X["transport_method"] = ["a", "b", "c", "d"] * 10
+        X.loc[39, "transport_method"] = "new"
+        y = pd.Series(rng.normal(100, 10, len(X)))
+        train, val = np.arange(25), np.arange(30, 40)
+        config = {"numeric_features": ["prior_mean_purchase_value"], "categorical_features": ["transport_method"],
+                  "encoder": "target", "encoder_random_state": 42, "no_history_days": 4000, "no_history_ratio": 10}
+        selector = MultiSelectorVote(task="regression", preprocessing=config)
+        original = selector._rfe_split
+        seen = []
+
+        def capture(x_train, x_val, y_train):
+            pair = original(x_train, x_val, y_train)
+            seen.append(pair)
+            return pair
+
+        def run(target):
+            outer = build_preprocessor(config, task="regression").fit_transform(X, target)
+            with patch.object(selector, "_rfe_split", side_effect=capture):
+                selector._rfe_vote(outer.to_numpy(), target.to_numpy(), [(train, val)], [(X.iloc[train], X.iloc[val])])
+            return outer
+
+        baseline = run(y)
+        changed = y.copy()
+        changed.iloc[val] += 100
+        other = run(changed)
+        self.assertFalse(baseline.iloc[train].equals(other.iloc[train]))
+        pd.testing.assert_frame_equal(seen[0][0], seen[1][0])
+        pd.testing.assert_frame_equal(seen[0][1], seen[1][1])
+        self.assertAlmostEqual(seen[0][1].loc[39, "categorical__transport_method"], y.iloc[train].mean())
 
     def test_annual_balance_requires_consistent_earlier_history(self):
         row = pd.DataFrame({
@@ -78,6 +188,37 @@ class HistoryTests(unittest.TestCase):
             self.assertLess(dates.iloc[train].max() + pd.Timedelta(days=90), start)
             self.assertTrue(dates.iloc[history].lt(start).all())
             self.assertEqual((dates.iloc[val] == start).sum(), 3)
+
+
+class RegressionReportingTests(unittest.TestCase):
+    def test_scoreboard_and_verdict_follow_metric_direction(self):
+        metrics = ["rmse", "mae", "r2"]
+        for metric in metrics:
+            with self.subTest(metric=metric):
+                row = dict(data="train", metric=metric, spend_recovery="training_window", gap_rows_as_history=False,
+                           model="ridge", tuned=False, log_target=False, spend_log_cap=False, feature_selection="off",
+                           std=0.1, rmse=1., mae=1., r2=0.1, untuned=1., floor=1., rule=1.)
+                runs = pd.DataFrame([dict(row, run="A", mean=0.1), dict(row, run="B", mean=0.8)])
+                board = regression_scoreboard(runs, row, metrics)
+                self.assertTrue(board.columns.is_unique)
+                self.assertEqual(board.iloc[0]["run"], "B" if metric == "r2" else "A")
+                verdict = regression_verdict(metric, board.iloc[0][metric], "rule", 0.4, 0.5)
+                self.assertEqual(verdict.count("beats"), 2)
+
+    def test_report_distinguishes_requested_and_actual_tuning(self):
+        config = load_config()
+        config["regression"]["tuning"]["enabled"] = True
+        config["regression"]["model"] = {"type": "linear_regression", "params": {}}
+        config["regression"]["selection_metric"] = "r2"
+        with TemporaryDirectory() as directory:
+            path = save_regression_run(directory, "skipped", config, "", tuning_trials=0)
+            report = Path(path).read_text(encoding="utf-8")
+            self.assertIn("r2 (higher is better)", report)
+            self.assertIn("Tuning: skipped", report)
+            self.assertNotIn("Optuna", report)
+            config["regression"]["model"] = {"type": "ridge", "params": {}}
+            path = save_regression_run(directory, "tuned", config, "", tuning_trials=2)
+            self.assertIn("Optuna, 2 trials", Path(path).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

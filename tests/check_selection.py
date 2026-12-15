@@ -12,7 +12,7 @@ from src.cleaning import clean_transactions
 from src.data import add_candidate_features
 from src.model import MultiSelectorVote, VoteSelector
 from src.preprocessing import build_preprocessor, load_config, numeric_columns
-from src.validation import time_folds
+from src.validation import prepare_raw, selector_fit_params
 
 TARGET, SPEND = "repeat_purchase_90d", "spend_next_90d"
 settings = load_config("config.yaml")
@@ -116,9 +116,14 @@ print("e) multi_vote (MultiSelectorVote): date-aligned folds with the configured
 order = np.argsort(X_train["purchase_date"].to_numpy(), kind="stable")
 X_sorted, y_sorted = X_train.iloc[order], y_train.iloc[order]
 encoded = build_preprocessor(config).fit_transform(X_sorted, y_sorted)
-splits = time_folds(X_sorted["purchase_date"], 3, 0.25, settings["cv"]["label_horizon_days"])
-multi = MultiSelectorVote(random_state=selection["random_state"]).fit(
-    encoded, y_sorted, cv=[(train_idx, val_idx) for train_idx, val_idx, _ in splits])
+ordered = prepare_raw(train_raw)
+np.testing.assert_array_equal(ordered["ID"], X_sorted["ID"])
+options = selector_fit_params(ordered, settings["cv"], clientes,
+                              numeric_columns(config) + config["categorical_features"],
+                              config.get("past_repeat_smoothing", 5),
+                              {"enabled": True, "method": "multi_vote"}, config)
+multi = MultiSelectorVote(random_state=selection["random_state"], preprocessing=config).fit(
+    encoded, y_sorted, cv=options["select__cv"], rfe_inputs=options["select__rfe_inputs"])
 ballots = multi.ballots_.assign(votes=multi.votes_)
 ballots.index = [name.split("__", 1)[1] for name in ballots.index]
 with_votes = ballots[ballots["votes"] > 0].sort_values("votes", ascending=False)
