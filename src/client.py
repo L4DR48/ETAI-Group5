@@ -223,6 +223,23 @@ def predict_batch(df, artifacts, one_by_one=False):
     return _predict_rows(rows, artifacts)
 
 
+def purchase_summary(purchases, predictions):
+    """Describe scored purchases. A customer can appear in more than one group.
+
+    Each forecast spans the 90 days after its purchase. Repeated purchases can
+    cover the same future spend, so report the mean per purchase.
+    """
+    if not purchases["ID"].reset_index(drop=True).equals(predictions["ID"].reset_index(drop=True)):
+        raise ValueError("Prediction rows do not match the purchases being summarised.")
+    rows = predictions.assign(customer_id=purchases["customer_id"].to_numpy())
+    metrics = dict(purchases=("ID", "size"), distinct_customers=("customer_id", "nunique"),
+                   mean_probability=("probability", "mean"))
+    if rows["segment"].notna().any():
+        return rows.groupby("segment").agg(**metrics, mean_expected_spend=("expected_value", "mean"))
+    decision = rows["decision"].map({True: "Will return", False: "Won't return"})
+    return rows.groupby(decision).agg(**metrics)
+
+
 def regression_predictions(result):
     """Generate the regression predictions for the returners."""
     if result["spend"].isna().any():

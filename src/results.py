@@ -6,6 +6,7 @@ Printing to the terminal is fine while you're watching it happen, but it's gone 
 import os
 import pandas as pd
 
+from src.evaluate_regression import higher_is_better
 from src.model import model_label, model_params_text
 
 def save_scores(path: str, row: dict) -> pd.DataFrame:
@@ -69,17 +70,49 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
     return path
 
 
-def save_regression_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
+def regression_metric_label(metric):
+    direction = "higher" if higher_is_better(metric) else "lower"
+    return f"{metric} ({direction} is better)"
+
+
+def regression_verdict(metric, value, rule_name, rule, floor):
+    """Compare the validation mean with each baseline using the selection metric's direction."""
+    def compare(baseline):
+        if value == baseline:
+            return "ties"
+        better = value > baseline if higher_is_better(metric) else value < baseline
+        return "beats" if better else "does not beat"
+
+    return (f"The model ({metric} {value:,.3f}) {compare(rule)} the rule {rule_name} "
+            f"({rule:,.3f}) and {compare(floor)} the mean-spend baseline ({floor:,.3f}).")
+
+
+def regression_scoreboard(runs, row, metrics):
+    """Keep earlier protocols in the CSV and rank comparable runs by the selected metric."""
+    metric = row["metric"]
+    same = runs[(runs["data"] == row["data"]) & (runs["metric"] == metric)
+                & (runs["spend_recovery"] == row["spend_recovery"])
+                & (runs["gap_rows_as_history"] == row["gap_rows_as_history"])]
+    columns = ["run", "model", "tuned", "log_target", "spend_log_cap", "feature_selection", "mean", "std",
+               *[name for name in metrics if name != metric], "untuned", "floor", "rule"]
+    ranked = same.sort_values("mean", ascending=not higher_is_better(metric), kind="stable")
+    return ranked[columns].rename(columns={"mean": metric})
+
+
+def save_regression_run(results_dir: str, run: str, config: dict, report_text: str, *, tuning_trials=0) -> str:
     os.makedirs(results_dir, exist_ok=True)
     path = os.path.join(results_dir, f"run_{run}.txt")
 
     regression = config["regression"]
     cv = config["cv"]
     tuning = regression.get("tuning") or {}
-    tuning_line = (f"Optuna, {tuning['n_trials']} trials x {tuning['n_splits']} time-based folds, nested CV  "
-                   f"random_state={tuning['random_state']}" if tuning.get("enabled") else "off")
+    if tuning_trials:
+        tuning_line = (f"Optuna, {tuning_trials} trials per study, {tuning['n_splits']} inner folds, "
+                       f"nested CV, random_state={tuning['random_state']}")
+    else:
+        tuning_line = "skipped (empty search space)" if tuning.get("enabled") else "off"
     selection = regression.get("feature_selection") or {}
-    selection_line = (f"{selection.get('method', 'vote')}, min_votes={selection.get('min_votes', 2)}"
+    selection_line = (f"{selection.get('method', 'vote')}, configured min_votes={selection.get('min_votes', 2)}"
                       if selection.get("enabled") else "off")
     preprocessing = {**config["preprocessing"], **(regression.get("preprocessing") or {})}
     target = "log1p(spend_next_90d), predictions turned back with expm1" if regression.get("log_target") \
@@ -95,7 +128,7 @@ def save_regression_run(results_dir: str, run: str, config: dict, report_text: s
         f"Capping: {'off' if not preprocessing.get('cap_quantiles') else str(preprocessing['cap_quantiles']) + ' on ' + str(preprocessing.get('cap_columns') or 'every numeric column')}\n"
         f"CV: {cv['n_splits']} time-based folds  initial_train_fraction={cv['initial_train_fraction']}  "
         f"label gap={cv['label_horizon_days']} days  gap rows as history={cv.get('gap_rows_as_history', True)}\n"
-        f"Metrics: {regression['metrics']}  selection metric: {regression['selection_metric']} (lower is better)\n"
+        f"Metrics: {regression['metrics']}  selection metric: {regression_metric_label(regression['selection_metric'])}\n"
         f"Feature selection: {selection_line}\n"
         f"Tuning: {tuning_line}\n"
         + "=" * 60 + "\n\n"

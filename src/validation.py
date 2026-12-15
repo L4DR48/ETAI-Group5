@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from src.cleaning import SPEND, TARGET, predictors, recover_spending_targets
-from src.preprocessing import build_preprocessor
+from src.preprocessing import build_preprocessor, numeric_columns
 
 
 @dataclass
@@ -87,8 +87,28 @@ def _rfe_fit_params(raw, cv_config, selection, train_ids=None):
     return {"select__cv": [(train, val) for train, val, _ in splits]}
 
 
-def regression_selector_fit_params(raw, train_ids, cv_config, selection):
-    """RFECV indexes the filtered spend matrix, so build positions only for its training IDs."""
+def _rfe_inputs(raw, ids, splits, cv_config, customers, features, smoothing):
+    """Build raw selector inputs independently of the enclosing fold's preprocessing."""
+    horizon = cv_config["label_horizon_days"]
+    indexed = raw.set_index("ID", drop=False)
+    matrices = []
+    for train, val in splits:
+        validation = indexed.loc[ids[val]]
+        start = validation["purchase_date"].min()
+        earlier = raw.loc[raw["purchase_date"] < start - pd.Timedelta(days=horizon)]
+        history = raw.loc[raw["purchase_date"] < start] if cv_config.get("gap_rows_as_history", True) else earlier
+        # All earlier invoices supply history, even when only some have a known spend.
+        x_train = predictors(earlier, True, earlier, customers, features, labelled=earlier,
+                             label_horizon_days=horizon, past_repeat_smoothing=smoothing)
+        x_val = predictors(validation.drop(columns=[TARGET, SPEND], errors="ignore").reset_index(drop=True),
+                           False, history.drop(columns=[TARGET, SPEND], errors="ignore"), customers, features,
+                           labelled=earlier, label_horizon_days=horizon, past_repeat_smoothing=smoothing)
+        matrices.append((x_train.loc[ids[train]], x_val.loc[ids[val]]))
+    return matrices
+
+
+def regression_selector_fit_params(raw, train_ids, cv_config, selection, *, customers=None, preprocessing=None):
+    """Build RFE splits in the order of the filtered spend matrix."""
     params = _rfe_fit_params(raw, cv_config, selection, train_ids)
     if not params:
         return {}
@@ -103,7 +123,13 @@ def regression_selector_fit_params(raw, train_ids, cv_config, selection):
         if not len(train):
             raise ValueError("No verified training spend remains for an RFE split.")
         splits.append((train, val))
-    return {"select__cv": splits}
+    params = {"select__cv": splits}
+    if preprocessing is not None:
+        features = numeric_columns(preprocessing) + preprocessing["categorical_features"]
+        params["select__rfe_inputs"] = _rfe_inputs(
+            raw, pd.Index(train_ids), splits, cv_config, customers, features,
+            preprocessing.get("past_repeat_smoothing", 5))
+    return params
 
 
 def selector_fit_params(raw, cv_config, customers, features, smoothing, selection, preprocessing):
@@ -111,7 +137,11 @@ def selector_fit_params(raw, cv_config, customers, features, smoothing, selectio
     if not selection or not selection.get("enabled"):
         return {}
     if selection.get("method") == "multi_vote":
-        return _rfe_fit_params(raw, cv_config, selection)
+        params = _rfe_fit_params(raw, cv_config, selection)
+        if params:
+            params["select__rfe_inputs"] = _rfe_inputs(
+                raw, pd.Index(raw["ID"]), params["select__cv"], cv_config, customers, features, smoothing)
+        return params
     if selection.get("method") != "probe":
         return {}
 
@@ -176,7 +206,7 @@ def spend_targets(raw):
     return repaired[SPEND].where(repaired[TARGET].eq(1)).set_axis(repaired["ID"])
 
 
-def regression_folds(folds, validation_spend, *, raw, cv_config, selection=None):
+def regression_folds(folds, validation_spend, *, raw, cv_config, selection=None, customers=None, preprocessing=None):
     """Recover training labels separately for each chronological training window.
 
     A later invoice or its non-return label can confirm a missing amount. Only the
@@ -198,7 +228,8 @@ def regression_folds(folds, validation_spend, *, raw, cv_config, selection=None)
         val = validation_spend.reindex(fold.X_val.index).dropna()
         if train.empty or val.empty:
             raise ValueError("A regression fold has no known spend in training or validation.")
-        params = regression_selector_fit_params(training, train.index, cv_config, selection)
+        params = regression_selector_fit_params(training, train.index, cv_config, selection,
+                                                customers=customers, preprocessing=preprocessing)
         out.append(Fold(fold.X_train.loc[train.index], train, fold.X_val.loc[val.index], val, params))
     return out
 
