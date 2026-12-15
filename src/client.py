@@ -291,9 +291,9 @@ def explain_purchase(row, artifacts, model="repeat"):
       shap_contributions(pipeline, X) -> pd.Series: one contribution per column the preprocessor
           outputs (its get_feature_names_out names), for the single row X;
       optionally lime_rules(pipeline, X, background) -> (DataFrame of rules and weights, fidelity R²).
-    background: the cleaned training rows main.py saves in the bundle (bundle["background"]); SHAP
-    compares with them ("an average purchase") and LIME samples around them. An older bundle without
-    it still gets SHAP for tree models, but no LIME: rerun main.py to add it.
+    The background sample comes from the relevant training set. For the spend model,
+    it contains only returners with verified spend. Older bundles without this sample
+    can still explain trees with SHAP. Retrain the relevant model to enable LIME.
     Also returns base_value (the average purchase's output), prediction and units. For a spend model
     fitted on log1p(spend), the contributions are in log units: the sentences show them as % changes."""
     try:
@@ -321,7 +321,8 @@ def explain_purchase(row, artifacts, model="repeat"):
     lime = (explain.lime_rules(bundle["pipeline"], X, background)
             if hasattr(explain, "lime_rules") and background is not None else None)
     return {"contributions": table, "lime": lime, "base_value": contributions.attrs.get("base_value"),
-            "prediction": contributions.attrs.get("prediction"), "units": contributions.attrs.get("units")}
+            "prediction": contributions.attrs.get("prediction"),
+            "units": explain.spend_units(log_units) if model == "spend" else contributions.attrs.get("units")}
 
 
 def original_feature(name, features):

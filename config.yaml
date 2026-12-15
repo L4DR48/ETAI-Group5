@@ -232,8 +232,8 @@ regression:
   # error is made of, so squeezing them hides what RMSE measures). The counts and gaps keep their log1p.
   #preprocessing: {} for switching off the classifier's shared preprocessing settings.
 
-  # Keep the existing spend model's inputs and treatment of unlabelled gap history.
-  cv: {gap_rows_as_history: true}
+  # Use only training purchases for validation history, just as at prediction time.
+  cv: {gap_rows_as_history: false}
   preprocessing:
     engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate"]
     categorical_features: ["payment_type", "salesperson", "commercial_zone",
@@ -243,6 +243,11 @@ regression:
                     "prior_std_gap_days", "purchase_count_30d", "purchase_count_90d", "purchase_count_180d",
                     "purchase_count_365d", "gap_ratio"]
   log_target: false
+  explain:
+    enabled: true                     # Save global and individual spend plots with the run report.
+    scoring: neg_root_mean_squared_error
+    background_rows: 200              # Training returners saved for SHAP and LIME in the app.
+    ids: []                           # Training IDs. Empty selects high and low predicted spend.
   # Second floor next to the mean spend: "the next 90 days spend a quarter of the last 365 days", spend_365d / 4.
   # A model that does not beat this one line is not worth its complexity
   rule: {column: "spend_365d", divisor: 4}

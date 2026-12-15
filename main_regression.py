@@ -22,7 +22,7 @@ from src.model import (build_pipeline, describe_params, model_label, model_param
                        selection_label, selection_search_space)
 from src.results import save_regression_run, save_scores
 from src.validation import (build_folds, describe_folds, inner_folds, prepare_raw, regression_folds,
-                            selector_fit_params, spend_targets)
+                            regression_selector_fit_params, spend_targets)
 
 
 def describe_regression_folds(folds):
@@ -70,10 +70,10 @@ def main():
     customers = load_data(config["data"]["customers_path"])
     raw = prepare_raw(load_data(config["data"]["train_path"]))
     smoothing = preprocessing.get("past_repeat_smoothing", 5)
-    selection_args = (selection_config, preprocessing)
+    # The full set of outcomes is for retrospective scoring and the final fit only.
     spend = spend_targets(raw)
-    class_folds = build_folds(raw, cv_config, customers, features, smoothing, *selection_args)
-    folds = regression_folds(class_folds, spend)
+    class_folds = build_folds(raw, cv_config, customers, features, smoothing)
+    folds = regression_folds(class_folds, spend, raw=raw, cv_config=cv_config, selection=selection_config)
 
     print(f"Model: {model_type}   |   selection metric: {selection_metric} (lower is better)   |   target: "
           f"{'log1p(spend), back to EUR' if log_target else 'spend in EUR'}   |   feature selection: "
@@ -81,7 +81,8 @@ def main():
     print(f"Data:  {len(raw)} training rows, {int(spend.notna().sum())} returners with a known spend, "
           f"{cv_config['n_splits']} time-based folds ({cv_config['label_horizon_days']}-day label gap)")
     print(describe_regression_folds(folds))
-    report = ("Time-based folds (classification rows):\n" + describe_folds(class_folds, raw)
+    report = ("Spend recovery uses only each fold's training purchases. Inner scoring uses the outer "
+              "training labels.\n\nTime-based folds (classification rows):\n" + describe_folds(class_folds, raw)
               + "\n\nTime-based folds of the spend model (returners with a known spend):\n"
               + describe_regression_folds(folds) + "\n\n")
 
@@ -120,9 +121,11 @@ def main():
 
         # Honest estimate on the same outer folds: each outer fold tunes on folds made of its own training rows only
         print(f"\nTuning ({n_trials} trials, nested CV) ... this takes a while", flush=True)
-        nested_inner = [regression_folds(inner, spend)
-                        for inner in inner_folds(raw, cv_config, tuning_config["n_splits"], customers, features,
-                                                 smoothing, *selection_args)]
+        inner_sets = inner_folds(raw, cv_config, tuning_config["n_splits"], customers, features, smoothing)
+        nested_inner = [
+            regression_folds(inner, outer.y_train, raw=raw, cv_config=cv_config, selection=selection_config)
+            for outer, inner in zip(folds, inner_sets, strict=True)
+        ]
         final_scores, oof = nested_cross_validate(pipeline, folds, nested_inner, metrics, selection_metric,
                                                   search_space, n_trials, tuning_seed, log_target)
         print(f"  {selection_metric}: {final_scores['validation'].mean():,.1f} ± "
@@ -160,7 +163,7 @@ def main():
     y_all = spend.reindex(X_all.index)
     known = y_all.notna().to_numpy()
     X_all, y_all = X_all[known], y_all[known]
-    fit_params = selector_fit_params(raw, cv_config, customers, features, smoothing, *selection_args)
+    fit_params = regression_selector_fit_params(raw, X_all.index, cv_config, selection_config)
     pipeline.fit(X_all, to_model_scale(y_all, log_target), **fit_params)
     refit = f"Final model: {model_type} refit on all {len(X_all)} returners with a known spend."
     if selection_enabled:
@@ -169,7 +172,23 @@ def main():
         refit += f"\nFeatures kept: {len(kept)} of {len(all_features)}: {', '.join(kept)}"
     report += "\n\n" + refit + "\n"
 
+    settings = regression.get("explain") or {}
+    seed = settings.get("random_state", (config.get("explain") or {}).get("random_state", 42))
+    # Keep a sample of the fitted model's raw inputs so the app can explain new purchases.
+    background = X_all.sample(n=min(len(X_all), settings.get("background_rows", 200)), random_state=seed)
+    output = config.get("output", {})
+    results_dir = output.get("regression_results_dir", "results/regression")
+    if settings.get("enabled", False):
+        from src.explain import choose_rows, explain_global, explain_rows
+
+        explain_dir = os.path.join(results_dir, f"explain_{run}")
+        print(f"Explaining spend predictions in {explain_dir} ...", flush=True)
+        examples = choose_rows(pipeline, X_all, settings.get("ids"), seed)
+        report += explain_global(pipeline, X_all, folds, config, explain_dir)
+        report += explain_rows(pipeline, X_all, examples, config, explain_dir)
+
     row = {"run": run, "data": config["data"]["train_path"], "model": model_type, "tuned": tuning_enabled,
+           "spend_recovery": "training_window", "gap_rows_as_history": cv_config.get("gap_rows_as_history", True),
            "log_target": log_target, "scaler": preprocessing["scaler"],
            "imputer": preprocessing.get("imputation", {}).get("numeric_strategy", "median"),
            "feature_selection": selection_label(pipeline.named_steps["select"]) if selection_enabled else "off",
@@ -182,25 +201,28 @@ def main():
            "engineered": ",".join(preprocessing.get("engineered_features") or []),
            "untuned": untuned, "floor": floor, "rule": rule,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
-    output = config.get("output", {})
     runs = save_scores(output.get("regression_scoreboard", "results/runs_regression.csv"), row)
-    same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
+    # Earlier runs used different label recovery or history and are kept in the CSV for reference.
+    same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)
+                & (runs["spend_recovery"] == row["spend_recovery"])
+                & (runs["gap_rows_as_history"] == row["gap_rows_as_history"])]
     board = (same.sort_values("mean")
              [["run", "model", "tuned", "log_target", "spend_log_cap", "feature_selection", "mean", "std", "mae", "r2",
               "untuned", "floor", "rule"]]
              .rename(columns={"mean": selection_metric})
              .to_string(index=False, float_format=lambda v: f"{v:,.3f}"))
-    print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
+    print(f"\nScoreboard (same data, metric, spend recovery and history)\n{board}")
     report += f"\nScoreboard:\n{board}\n"
 
     shutil.rmtree(cache_dir, ignore_errors=True)
-    path = save_regression_run(output.get("regression_results_dir", "results/regression"), run, config, report)
+    path = save_regression_run(results_dir, run, config, report)
 
     # What the client interface loads (client.regression_model_path): the fitted pipeline and what it needs
     model_path = (config.get("client") or {}).get("regression_model_path", "models/regression.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
     pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
     joblib.dump({"pipeline": pipeline, "features": features, "log_target": log_target, "run": run,
+                 "background": background,
                  "metrics": {"RMSE": float(final_scores["rmse"].mean()) if "rmse" in final_scores else None,
                              "MAE": float(final_scores["mae"].mean()) if "mae" in final_scores else None,
                              "R2": float(final_scores["r2"].mean()) if "r2" in final_scores else None}},

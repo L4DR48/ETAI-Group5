@@ -1,0 +1,186 @@
+Run: 20261215_103500  (regression)
+Data: data/train.csv  returners with a known spend  target=spend_next_90d (EUR)
+Model: xgboost  params={'n_estimators': 300, 'learning_rate': 0.05, 'max_depth': 4, 'random_state': 42, 'n_jobs': -1}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+log1p on: ['days_since_previous_purchase', 'prior_purchase_count', 'prior_mean_gap_days', 'prior_std_gap_days', 'purchase_count_30d', 'purchase_count_90d', 'purchase_count_180d', 'purchase_count_365d', 'gap_ratio']
+Capping: off
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=False
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: off
+Tuning: Optuna, 50 trials x 3 time-based folds, nested CV  random_state=42
+============================================================
+
+Spend recovery uses only each fold's training purchases. Inner scoring uses the outer training labels.
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,539 returners (mean spend 1,771 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Hyperparameters from config.yaml: {'n_estimators': 300, 'learning_rate': 0.05, 'max_depth': 4, 'random_state': 42, 'n_jobs': -1}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows   train  validation       gap      rmse       mae     r2
+    1   435 801.331   2,236.240 1,434.909 2,236.240 1,422.943  0.451
+    2   478 885.471   3,134.684 2,249.213 3,134.684 1,776.484 -0.179
+    3   469 910.534   1,939.977 1,029.443 1,939.977 1,190.068  0.638
+
+          mean     std
+rmse 2,436.967 622.133
+mae  1,463.165 295.270
+r2       0.303   0.428
+
+rmse: train-validation gap mean = +1,571.188
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.592
+
+Second floor: the rule spend_365d / 4 (no model) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,878.074   2,099.666 221.592 2,099.666 1,357.657 0.516
+    2   478 1,923.941   2,167.669 243.728 2,167.669 1,219.929 0.436
+    3   469 1,949.887   2,199.097 249.210 2,199.097 1,259.294 0.534
+
+          mean    std
+rmse 2,155.477 50.825
+mae  1,278.960 70.939
+r2       0.495  0.052
+
+rmse: train-validation gap mean = +238.177
+
+Nested cross-validation (the tuning procedure, estimated honestly) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation       gap      rmse       mae    r2  inner_best  model__n_estimators  model__learning_rate  model__max_depth  model__min_child_weight  model__subsample  model__colsample_bytree  model__reg_lambda  model__reg_alpha
+    1   435   694.509   2,223.548 1,529.039 2,223.548 1,410.526 0.457   1,915.274                  298                 0.017                 7                    6.889             0.937                    0.993              0.227             0.974
+    2   478 1,694.718   2,094.839   400.121 2,094.839 1,225.235 0.474   1,880.671                  172                 0.054                 1                   41.919             0.605                    0.985              6.774             3.664
+    3   469 1,736.723   2,255.224   518.501 2,255.224 1,234.223 0.510   2,003.640                   74                 0.124                 1                   49.028             0.755                    0.943              0.037             0.004
+
+          mean     std
+rmse 2,191.204  84.944
+mae  1,289.995 104.480
+r2       0.480   0.027
+
+rmse: train-validation gap mean = +815.887
+
+Tuning on the whole development set (50 Optuna trials, metric: rmse, lower is better)
+Best hyperparameters: {'model__n_estimators': 93, 'model__learning_rate': 0.0817192104827908, 'model__max_depth': 1, 'model__min_child_weight': 40.12878825394501, 'model__subsample': 0.61784670449781, 'model__colsample_bytree': 0.8082305685627666, 'model__reg_lambda': 0.045189259076794594, 'model__reg_alpha': 2.3789854790261282}
+Best mean CV score:   2,119.345  (the best over all trials -- optimistic)
+
+Top 5 trials:
+ trial  mean rmse  model__colsample_bytree  model__learning_rate  model__max_depth  model__min_child_weight  model__n_estimators  model__reg_alpha  model__reg_lambda  model__subsample     std
+    12  2,119.345                    0.808                 0.082                 1                   40.129                   93             2.379              0.045             0.618 113.444
+    36  2,122.031                    0.821                 0.137                 1                   35.370                   51             8.414              0.025             0.571 109.705
+    17  2,130.160                    0.991                 0.099                 1                   49.444                  103             8.629              0.103             0.730 112.702
+    45  2,130.883                    0.856                 0.135                 1                   43.631                   61             4.316              0.029             0.522 118.167
+    42  2,132.155                    0.910                 0.110                 1                   48.000                   78             2.030              0.030             0.677 115.149
+
+Optimism check (nested CV):
+  tuning score inside the outer folds (inner_best) mean = 1,933.195
+  honest score on the outer folds (validation)     mean = 2,191.204
+  optimism = 258.009   -> report the honest one
+
+Chosen hyperparameters (final model):
+  n_estimators         93
+  learning_rate        0.08172
+  max_depth            1
+  min_child_weight     40.13
+  subsample            0.6178
+  colsample_bytree     0.8082
+  reg_lambda           0.04519
+  reg_alpha            2.379
+
+The model (rmse 2,191.2) does NOT beat the rule spend_365d / 4 (rmse 2,155.5) and beats the mean-spend floor (3,068.6).
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)
+(-0.001, 250.0]    257 1,075.1 1,445.5  1,075.1
+(250.0, 1000.0]    414   752.7 1,053.9    724.0
+(1000.0, 3000.0]   414   828.7 1,140.8     83.3
+(3000.0, inf]      297 2,852.2 4,143.1 -1,892.3
+
+Final model: xgboost refit on all 3560 returners with a known spend.
+
+Global explanations of the final model
+Permutation importance: increase in RMSE (EUR) on the validation rows of each time-based fold (3 folds x 5 shuffles; groups shuffled together).
+mean |SHAP|: average change in the spend in EUR, on 300 training rows (one-hot levels summed into their variable; empty = not given to the model).
+                              importance      std  mean_abs_shap
+group: spend_history           1038.1378  52.3104
+spend_365d                      723.4217 155.8605       553.7758
+group: purchase_values           72.9644  61.1039
+spend_90d                        63.0697  43.2154       106.7297
+prior_mean_purchase_value        45.8011  34.9267        52.4434
+Total Desc_ Linha                26.6953  30.5459        53.7445
+group: recency                   25.9367  53.9341
+prior_mean_gap_days              24.7755  56.5978        83.4997
+group: purchase_counts           23.3322  25.5202
+purchase_count_180d              20.2234  31.9841        17.0927
+prior_std_purchase_value         16.2179  28.0903        26.5268
+prior_total_spend                11.7793  11.4047        32.3271
+payment_type                      9.2114  18.4586         0.0000
+prior_max_purchase_value          7.6991   5.2339        89.8789
+prior_purchase_count              6.3403   5.4806        10.4310
+purchase_count_90d                3.4773   3.8339        65.9254
+prior_min_purchase_value          2.5549   6.1049         0.0000
+transport_method                  1.2589   1.3958        15.1559
+Total a Pagar                     0.0000   0.0000         0.0000
+warehouse                         0.0000   0.0000         0.0000
+gap_ratio                         0.0000   0.0000         0.0000
+purchase_count_365d               0.0000   0.0000         0.0000
+days_since_previous_purchase      0.0000   0.0000         0.0000
+document_series                   0.0000   0.0000         0.0000
+commercial_zone                   0.0000   0.0000         0.0000
+island_missing                    0.0000   0.0000         0.0000
+spend_30d                         0.0000   0.0000
+salesperson                       0.0000   0.0000         0.0000
+prior_std_gap_days                0.0000   0.0000         0.0000
+customer_tenure_days             -0.2170   0.3758        13.5873
+purchase_count_30d               -0.4793   0.8302         0.0000
+tax_rate                         -0.5973   1.0061         0.0000
+past_repeat_rate                 -1.6404   3.8913         0.0000
+spend_180d                       -6.6643  39.9045       108.7855
+Top 3 by permutation importance: spend_365d, spend_90d, prior_mean_purchase_value
+Top 3 by mean |SHAP|:            spend_365d, spend_180d, spend_90d
+Plots: results/regression\explain_20261215_103500 (rankings.png: both rankings side by side)
+
+Local explanations (spend in EUR; one-hot levels summed into their variable)
+
+Purchase 10001506: spend in EUR 3661.725
+  SHAP (base 1476.958 + contributions = spend in EUR):
+    spend_365d                       = 15,088.6     +874.334
+    prior_mean_purchase_value        = 5,173.97     +651.943
+    Total Desc_ Linha                = 1,514.7      +282.235
+    spend_90d                        = 4,564.98     +276.122
+    prior_max_purchase_value         = 8,157.22     +189.200
+  LIME (local linear model 4656.829, fidelity R2 0.65):
+    spend_365d > 9962.05                          +2418.478
+    spend_90d > 2421.07                           +342.207
+    prior_mean_purchase_value > 1089.22           +255.198
+    Total Desc_ Linha > 127.07                    +219.618
+    prior_max_purchase_value > 4043.03            +187.334
+
+Purchase 10000072: spend in EUR 696.081
+  SHAP (base 1476.958 + contributions = spend in EUR):
+    spend_365d                       = 712.49       -330.599
+    spend_90d                        = 0            -85.567
+    spend_180d                       = 283.1        -77.861
+    prior_max_purchase_value         = 1,091.49     -70.536
+    prior_mean_purchase_value        = 381.54       -62.364
+  LIME (local linear model 1144.345, fidelity R2 0.13):
+    spend_365d <= 1367.17                         -1022.970
+    Total Desc_ Linha > 127.07                    +224.874
+    spend_90d <= 0.00                             -170.234
+    prior_max_purchase_value <= 1188.67           -155.546
+    spend_180d <= 568.48                          -140.521
+
+Plots: results/regression\explain_20261215_103500 (row_<ID>.png: SHAP and LIME side by side)
+
+Scoreboard:
+            run   model  tuned  log_target  spend_log_cap feature_selection      rmse    std       mae    r2   untuned     floor      rule
+20261215_103500 xgboost   True       False          False               off 2,191.204 84.944 1,289.995 0.480 2,436.967 3,068.592 2,155.477

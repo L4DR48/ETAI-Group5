@@ -71,7 +71,7 @@ The calendar features encode weekday and month as categories. The seasonal cosin
 has three peaks per year, starting on day 22. Customer alignment averages the cosine
 of the phase difference from earlier purchases, including one neutral observation.
 Cost divided by positive net sales gives the cost fraction, with zero for missing or
-undefined ratios. The spend model retains its original features and history policy.
+undefined ratios.
 
 For each of three chronological validation periods, the classifier uses only training
 purchases more than 90 days before that period. Three earlier folds within that
@@ -80,6 +80,36 @@ training window select the F1 threshold. On the supplied data these thresholds a
 training probabilities selects **0.42** for the final model. Each test purchase uses
 its own row, training history and the customer table. V13 predicts 720 positives
 among 986 purchases.
+
+## Predicting spend over the next 90 days
+
+Run these commands from the project root after fitting the classifier.
+
+```bash
+python main_regression.py
+python predict.py
+python tests/check_regression.py
+```
+
+The first command fits the configured regressor and saves `models/regression.joblib`.
+The second loads both models and writes the classification file and
+`submissions/regression_predictions.csv`. Only predicted returners receive a row in
+the spend file. Validation measures errors on actual returners with a known amount.
+
+Both models exclude the 90-day gap from validation history. Missing spend amounts
+are verified separately within each training window. An invoice or label that
+arrives later cannot confirm a training amount. Inner validation uses the labels
+available to its outer training window. The final model can use all verified
+training amounts. With `regression.feature_selection.method` set to `multi_vote`
+and selection enabled, RFE builds its chronological splits after filtering to
+known spend and rechecks label availability at each split.
+
+Look in `results/regression/` for the report and `explain_<run>/` for the
+permutation importance, SHAP and LIME plots. The default local examples are
+training purchases near the 10th and 90th percentiles of predicted spend.
+Set `regression.explain.ids` to choose other eligible training IDs. Setting
+`regression.explain.enabled` to `false` skips the plots. The model still saves
+a sample of training returners for the app's **Explanation → Spend model** view.
 
 ## Client interface
 

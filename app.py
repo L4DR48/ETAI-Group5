@@ -267,8 +267,15 @@ def show_tabs(result):
         explanation = (result["explanation"] if which == "Repeat model"
                        else explain_purchase(row, artifacts, model="spend"))
         if explanation is None:
-            st.info("Explanations will appear here once src/explain.py is in place.")
+            trainer = "main_regression.py" if which == "Spend model" else "main.py"
+            st.info(f"Explanations are unavailable. Run python {trainer} to refresh the model and its training sample.")
         else:
+            if which == "Spend model":
+                st.caption(f"SHAP contributions and LIME weights explain {explanation['units']} if the customer returns.")
+                if explanation["prediction"] < 0:
+                    st.caption("The model gave a negative estimate. The final spend is set to zero.")
+                if explanation["lime"] is None:
+                    st.info("Run python main_regression.py to save the training sample needed for LIME.")
             top = explanation["contributions"].head(8).iloc[::-1]
             fig = go.Figure(go.Waterfall(orientation="h", y=top["feature"], x=top["contribution"],
                                          increasing=dict(marker_color=RETURN), decreasing=dict(marker_color=RISK)))
