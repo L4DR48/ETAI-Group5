@@ -133,9 +133,8 @@ app (`app.py`) shows the probability of buying again within 90 days, the decisio
 and a short explanation. As in `predict.py`, each prediction uses only that
 purchase, `train.csv` and `clientes.csv`.
 
-With the spend model saved, **Spend if they return** estimates the amount a
-returning customer would spend. **Expected spend** multiplies that amount by
-the unrounded return probability. Batch summaries show the mean expected spend
+For a single purchase, **Spend if they return** shows the regression model's
+estimate for the next 90 days. Batch summaries show the mean probability-weighted spend
 per purchase and the number of distinct customers. Adding predictions for the
 same customer could count the same spending twice when 90-day windows overlap.
 

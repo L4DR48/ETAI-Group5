@@ -10,7 +10,7 @@ c) a returning and a new customer (an ID not in train.csv) get a result without 
 d) predict_batch: two rows of the same customer give what each gives alone (rows never use each other),
    and the whole of test.csv in one call equals predicting each row in its own call.
 e) explain_purchase groups SHAP contributions by original variable (with a stand-in src/explain.py).
-f) app.py distinguishes conditional and expected spend, and counts purchases and customers separately.
+f) Single purchases show only conditional spend. Batch summaries count purchases and customers separately.
 g) the short category names ("Payment 7") are only shown: the form sends the original train.csv label, whose
    number is the one clean_transactions keeps, so the model gets exactly the same input.
 h) the editable history, left as it is (or typed back to its own values), changes nothing: predict.py's
@@ -156,8 +156,9 @@ if artifacts["regression"] is not None:
     values = {m.label: m.value for m in app.metric}
     low = full.set_index("ID").loc[config["client"]["examples"]["low"]]
     assert values["Spend if they return"] == f"{low['spend']:,.2f} EUR"
-    assert values["Expected spend"] == f"{low['probability'] * low['spend']:,.2f} EUR"
-    print(f"   if they return {values['Spend if they return']} | expected {values['Expected spend']}")
+    assert "Expected spend" not in values
+    assert not any("Expected spend multiplies" in caption.value for caption in app.caption)
+    print(f"   spend if they return {values['Spend if they return']}")
 app.radio(key="customer_kind").set_value("New").run()
 assert not app.exception and not app.metric, "Customer change left a stale prediction"
 app.button(key="predict").click().run()

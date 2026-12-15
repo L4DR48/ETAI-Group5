@@ -284,11 +284,7 @@ def show_result(result):
                            "of validation purchases")
     metrics[1].metric("Decision", "Will return" if result["decision"] else "Won't return")
     if result["spend"] is not None:
-        amounts = st.columns(2)
-        amounts[0].metric("Spend if they return", f"{result['spend']:,.2f} EUR")
-        amounts[1].metric("Expected spend", f"{result['expected_value']:,.2f} EUR")
-        st.caption("Expected spend multiplies spend if they return by the unrounded return probability. "
-                   "If they do not return, their spend is zero.")
+        st.metric("Spend if they return", f"{result['spend']:,.2f} EUR")
 
     # Probability bar, with the decision threshold as a vertical line
     fig = go.Figure(go.Bar(x=[probability], y=[""], orientation="h", width=0.5,
@@ -413,13 +409,12 @@ def segment_map(result):
         st.caption("Solid line = decision threshold; dashed line = this purchase.")
         return
     cuts = artifacts["cuts"]
-    hover = ("<br>Return probability %{x:.2%}<br>Spend if they return %{y:,.2f} EUR"
-             "<br>Expected spend %{customdata[1]:,.2f} EUR<extra></extra>")
+    hover = "<br>Return probability %{x:.2%}<br>Spend if they return %{y:,.2f} EUR<extra></extra>"
     fig = go.Figure(go.Scatter(x=predictions["probability"], y=predictions["spend"], mode="markers",
-                               marker=dict(color=PRIMARY, size=6, opacity=0.45), customdata=predictions[["ID", "expected_value"]],
+                               marker=dict(color=PRIMARY, size=6, opacity=0.45), customdata=predictions[["ID"]],
                                hovertemplate="ID %{customdata[0]}" + hover, name="test.csv"))
     fig.add_trace(go.Scatter(x=[result["probability"]], y=[result["spend"]], mode="markers", name="this purchase",
-                             customdata=[[result["row"]["ID"], result["expected_value"]]], hovertemplate="This purchase" + hover,
+                             hovertemplate="This purchase" + hover,
                              marker=dict(color=RISK, size=16, symbol="star", line=dict(color="white", width=1))))
     fig.add_vline(x=cuts["probability"], line_color=GREY, line_dash="dot")
     fig.add_hline(y=cuts["spend"], line_color=GREY, line_dash="dot")
