@@ -23,6 +23,7 @@ import joblib
 import pandas as pd
 import yaml
 
+from scripts.make_oof import save_oof
 from src.cleaning import TARGET, predictors
 from src.data import load_data
 from src.evaluate import (cv_report, errors_by_history, evaluate_folds, oof_classification_report,
@@ -245,6 +246,12 @@ def main():
     background = X_all.sample(min(200, len(X_all)), random_state=0)
     joblib.dump({"pipeline": pipeline, "threshold": threshold, "features": features, "run": run,
                  "background": background}, model_path)
+
+    # Reuse the probabilities evaluated above, including the outer folds for tuned models.
+    oof_path = (config.get("client") or {}).get("oof_path")
+    if oof_path:
+        save_oof(oof_path, run, raw, folds, oof_proba)
+        print(f"Validation predictions for the app: {oof_path}")
 
     print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix): {path}"
           f"\nModel saved for predict.py: {model_path}\nKaggle submission: python predict.py")

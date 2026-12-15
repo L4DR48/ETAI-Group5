@@ -11,6 +11,7 @@ import yaml
 
 from predict import main as predict_main, prediction_paths
 
+from src.client import calibration_table, campaign, campaign_list, check_history, load_oof, relative_position
 from src.data import LABEL, add_candidate_features
 from src.evaluate import evaluate_folds
 from src.validation import Fold
@@ -61,6 +62,56 @@ class Version13Tests(unittest.TestCase):
         self.assertAlmostEqual(final, 0.5)
 
 
+class ClientTests(unittest.TestCase):
+    def test_only_matching_validation_scores_are_loaded(self):
+        rows = pd.DataFrame({"model_run": ["a", "a"], "fold": [1, 2], "ID": [1, 2],
+                             "label": [1, 0], "probability": [0.7, 0.2]})
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "scores.csv"
+            rows.to_csv(path, index=False)
+            pd.testing.assert_frame_equal(load_oof(path, "a"), rows)
+            self.assertIsNone(load_oof(path, "b"))
+            for bad in (rows.drop(columns="model_run"), rows.assign(model_run=["a", "b"]),
+                        rows.assign(probability=[1.2, 0.2]), rows.assign(ID=1)):
+                bad.to_csv(path, index=False)
+                self.assertIsNone(load_oof(path, "a"))
+
+    def test_campaign_ranks_one_latest_purchase_per_customer(self):
+        # The lowest score belongs to an old purchase. Two rows share a date.
+        batch = pd.DataFrame({"ID": [3, 5, 2, 1, 4], "customer_id": [20, 30, 10, 10, 20],
+                              "purchase_date": ["2026-03-01", "2026-01-02", "2026-02-01",
+                                                "2026-01-01", "2026-03-01"],
+                              "probability": [0.9, 0.2, 0.8, 0.01, 0.15]})
+        validation = pd.DataFrame({"probability": [0.2, 0.2, 0.8, 0.8], "label": [0, 1, 1, 1]})
+        for orders in (batch, batch.iloc[::-1]):
+            selected, rate, count = campaign(orders, validation, 0.5)
+            self.assertEqual(campaign_list(selected)["ID"].tolist(), [4, 5])
+            self.assertAlmostEqual(rate, 0.5)
+            self.assertAlmostEqual(count, 1)
+            everyone, _, _ = campaign(orders, validation, 1)
+            self.assertEqual(everyone["ID"].tolist(), [4, 5, 2])
+        self.assertEqual(relative_position(0.8, validation), 50)
+        self.assertEqual(calibration_table(validation)["rows"].sum(), 4)
+        one_group = validation.assign(probability=0.4)
+        self.assertEqual(len(calibration_table(one_group)), 1)
+        self.assertAlmostEqual(campaign(batch, one_group, 1)[2], 0.75)
+
+    def test_history_window_boundaries_and_impossible_edits(self):
+        for recency in [20, 30, 31, 90, 91, 180, 181, 365, 366]:
+            values = {"days_since_previous_purchase": recency, "past_repeat_rate": 0.5,
+                      "prior_purchase_count": 1, "prior_total_spend": 10}
+            for days in (30, 90, 180, 365):
+                values[f"purchase_count_{days}d"] = int(recency <= days)
+                values[f"spend_{days}d"] = 10 * int(recency <= days)
+            self.assertEqual(check_history(values), [])
+            for days in (30, 90, 180, 365):
+                wrong = {f"purchase_count_{days}d": int(recency > days)}
+                self.assertTrue(check_history(values | wrong))
+        for edit in ({"spend_30d": 1}, {"past_repeat_rate": None}, {"purchase_count_365d": 0.5},
+                     {"days_since_previous_purchase": 20}, {"days_since_previous_purchase": -1}):
+            self.assertTrue(check_history(values | edit))
+
+
 class PredictionPathTests(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
@@ -88,6 +139,10 @@ class PredictionPathTests(unittest.TestCase):
 
     def test_output_collisions_are_rejected(self):
         out = self.root / "out.csv"
+        oof = self.root / "validation.csv"
+        self.config["client"] = {"oof_path": str(oof)}
+        with self.assertRaises(ValueError):
+            prediction_paths(self.config, self.orders, oof)
         for a, b in [(self.submission, None), (self.spend, None), (out, self.submission), (out, self.spend),
                      (self.orders, None), (out, self.orders), (out, self.source), (out, self.root / "dir/../out.csv")]:
             with self.subTest(outputs=(a, b)), self.assertRaises(ValueError):

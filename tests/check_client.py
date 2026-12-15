@@ -19,10 +19,11 @@ i) the relative position ("more likely to return than X%") rises with the probab
    models/oof_predictions.csv (scripts/make_oof.py).
 j) editing the history moves the prediction the expected way (more recent purchases -> higher probability),
    and a history that doesn't fit together is rejected (client and app).
-k) campaign planner: for 100% the share that didn't return is the overall one of oof_predictions.csv, and the
-   downloaded list has the right number of rows.
+k) the campaign uses each customer's latest purchase, a single contact per customer and
+   the non-return frequencies of comparable validation scores.
 """
 import io
+import math
 import sys
 import types
 from pathlib import Path
@@ -35,7 +36,6 @@ ROOT = Path(__file__).resolve().parents[1]
 TOLERANCE = 1e-12                                     # see b): parallel sums differ by ~2e-16 between calls
 sys.path.insert(0, str(ROOT))                         # so "src" and predict.py can be imported
 from predict import predict
-from src.data import load_clean
 from src.cleaning import clean_transactions, predictors
 from src.validation import prepare_raw
 from src.data import CATEGORICALS
@@ -55,7 +55,8 @@ rebuilt = pd.DataFrame([history_features(c, d, train) for c, d in zip(dated["cus
                        index=dated.index)
 undated_customers = set(train.loc[train["purchase_date"].isna(), "customer_id"])   # the empty rows of train.csv
 clean_customers = ~dated["customer_id"].isin(undated_customers)
-clean = load_clean(ROOT / "data/processed/train_clean.csv").set_index("ID")   # train.csv after notebook 01
+# The notebook's exported CSV is optional. Rebuild the reference from the raw training file.
+clean = clean_transactions(train, history=train, is_train=True).set_index("ID")
 rows = []
 for col in HISTORY_COLUMNS:
     file, ours = dated[col].astype(float), rebuilt[col].astype(float)
@@ -75,6 +76,8 @@ sample = test.sample(50, random_state=0)
 ours = np.array([predict_one(record, artifacts)["probability"] for record in sample.to_dict("records")])
 theirs = predict(sample, train, customers, bundle, horizon, smoothing)["probability"].to_numpy()
 again = predict(sample, train, customers, bundle, horizon, smoothing)["probability"].to_numpy()
+np.testing.assert_allclose(ours, theirs, atol=TOLERANCE, rtol=0)
+assert np.array_equal(ours >= bundle["threshold"], theirs >= bundle["threshold"])
 print(f"   equal on all 50 (within {TOLERANCE:g}): {np.abs(ours - theirs).max() < TOLERANCE} | largest difference: "
       f"{np.abs(ours - theirs).max():.1e} | same decisions: {np.array_equal(ours >= bundle['threshold'], theirs >= bundle['threshold'])}"
       f" | for scale, predict.py vs predict.py again: {np.abs(again - theirs).max():.1e}")
@@ -105,6 +108,8 @@ print(f"   50 test rows, one call vs one call per row: equal: "
       f"{same(predict_batch(first50, artifacts), predict_batch(first50, artifacts, one_by_one=True))}")
 full = predict_batch(test, artifacts)
 reference = predict(test, train, customers, bundle, horizon, smoothing)
+np.testing.assert_allclose(full["probability"], reference["probability"], atol=TOLERANCE, rtol=0)
+assert np.array_equal(full["decision"].astype(int), reference["repeat_purchase_90d"])
 print(f"   all of test.csv in one call: {len(full)} rows | same as predict.py: probabilities within {TOLERANCE:g}: "
       f"{np.abs(full['probability'] - reference['probability']).max() < TOLERANCE} | decisions: "
       f"{np.array_equal(full['decision'].astype(int), reference['repeat_purchase_90d'])}")
@@ -146,7 +151,7 @@ assert values["Probability"] == f"{expected:.2%}"
 print(f"   example {example_id} matches predict.py at {values['Probability']}")
 if artifacts["regression"] is not None:
     app.button(key="example_low").click().run()
-    app.button(key="FormSubmitter:purchase-Predict").click().run()
+    app.button(key="predict").click().run()
     assert not app.exception, app.exception
     values = {m.label: m.value for m in app.metric}
     low = full.set_index("ID").loc[config["client"]["examples"]["low"]]
@@ -154,6 +159,7 @@ if artifacts["regression"] is not None:
     assert values["Expected spend"] == f"{low['probability'] * low['spend']:,.2f} EUR"
     print(f"   if they return {values['Spend if they return']} | expected {values['Expected spend']}")
 app.radio(key="customer_kind").set_value("New").run()
+assert not app.exception and not app.metric, "Customer change left a stale prediction"
 app.button(key="predict").click().run()
 print(f"   new customer + Predict: exceptions {len(app.exception)} | probability {[m.value for m in app.metric][0]} | "
       f"info: {[i.value for i in app.info][:1]}")
@@ -163,6 +169,9 @@ assert not app.exception, app.exception
 values = {m.label: m.value for m in app.metric}
 assert values["Purchases"] == str(len(test))
 assert values["Distinct customers"] == str(test["customer_id"].nunique())
+customers_total = test["customer_id"].nunique()
+assert values["Customers selected"] == f"{math.ceil(0.20 * customers_total)} of {customers_total}"
+assert "Spend at risk" not in values
 summary = app.dataframe[0].value
 assert summary["purchases"].sum() == len(test)
 if artifacts["regression"] is not None:
@@ -173,6 +182,8 @@ if artifacts["regression"] is not None:
 print("   batch", values)
 app.sidebar.radio[0].set_value("About the model").run()
 assert not app.exception, app.exception
+assert any(str(bundle["run"]) in c.value for c in app.caption)
+assert any(m.label == "F1, validation" for m in app.metric)
 
 print("\ng) short category names: shown in the app, but the model still gets the original label")
 levels = category_levels(train)
@@ -211,6 +222,7 @@ for record in rows.to_dict("records"):
     typed_back = predict_one(record, artifacts, {col: base[col] for col in EDITABLE_HISTORY})["probability"]
     worst = max(worst, abs(untouched - plain[record["ID"]]))
     worst_typed = max(worst_typed, abs(typed_back - plain[record["ID"]]))
+assert max(worst, worst_typed) <= TOLERANCE
 print(f"   10 test rows: not edited vs predict.py, largest difference {worst:.1e} (same: {worst <= TOLERANCE}) | "
       f"edited to their own values: {worst_typed:.1e} (same: {worst_typed <= TOLERANCE})")
 app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
@@ -221,14 +233,18 @@ low_id = config["client"]["examples"]["low"]
 expected = predict(test[test["ID"] == low_id], train, customers, bundle, horizon, smoothing)["probability"].iloc[0]
 shown = [m.value for m in app.metric if m.label == "Probability"][0]
 source = [c.value for c in app.caption if c.value.startswith("Line")][0]
-print(f"   app, example {low_id} not edited: {shown} vs predict.py {expected:.0%} -> same: {shown == f'{expected:.0%}'} | "
+assert shown == f"{expected:.2%}"
+print(f"   app, example {low_id} not edited: {shown} matches predict.py | "
       f"{source.split('. ', 1)[1]}")
 
 print("\ni) relative position: from the out-of-fold predictions only")
 oof = artifacts["oof"]
+assert oof is not None, "Generate matching validation predictions with main.py or scripts/make_oof.py"
+assert oof["model_run"].eq(str(bundle["run"])).all()
 grid = np.linspace(0, 1, 201)
 positions = [relative_position(p, oof) for p in grid]
-own = pd.read_csv(ROOT / "models" / "oof_predictions.csv")
+own = pd.read_csv(ROOT / config["client"]["oof_path"])
+assert np.all(np.diff(positions) >= 0)
 print(f"   {len(oof)} out-of-fold rows (folds {', '.join(str(f) for f in sorted(oof['fold'].unique()))}) | rises with the probability over 201 "
       f"values from 0 to 1: {bool(np.all(np.diff(positions) >= 0))} | 0 -> {positions[0]:.0f}%, 1 -> {positions[-1]:.0f}%")
 # For contrast only: the final model's own predictions on train.csv (it has seen those rows)
@@ -247,11 +263,18 @@ base = history_values(purchase, artifacts)
 start = predict_one(purchase, artifacts)["probability"]
 recent = {"days_since_previous_purchase": 20, "purchase_count_365d": base["purchase_count_365d"] + 10,
           "spend_365d": base["spend_365d"] + 8000, "prior_purchase_count": base["prior_purchase_count"] + 10}
-after = predict_one(purchase, artifacts, recent)["probability"]
+# Recency of 20 days with zero purchases in the past 30 days must be rejected.
+bad_recent = recent.copy()
+recent.update(purchase_count_30d=1, spend_30d=800, purchase_count_90d=3, spend_90d=2400,
+              purchase_count_180d=6, spend_180d=4800)
+edited = predict_one(purchase, artifacts, recent)
+assert str(edited["history_summary"]["last_purchase"]) == "2026-05-12"
+after = edited["probability"]
 print(f"   customer 258332 on 2026-06-01, from train.csv: {base['days_since_previous_purchase']:.0f} days since the last "
       f"purchase, {base['purchase_count_365d']:.0f} purchases in 365 days -> probability {start:.3f}")
 print(f"   edited to 20 days, +10 purchases in 365 days (and in total), +8,000 EUR -> {after:.3f} | higher: {after > start}")
-bad = [({"purchase_count_365d": base["prior_purchase_count"] + 5}, "more purchases in 365 days than in total"),
+bad = [(bad_recent, "20 days ago but no purchases in the past 30 days"),
+       ({"purchase_count_365d": base["prior_purchase_count"] + 5}, "more purchases in 365 days than in total"),
        ({"days_since_previous_purchase": -3}, "negative recency"),
        ({"past_repeat_rate": 1.4}, "rate above 1"),
        ({"days_since_previous_purchase": 20}, "bought 20 days ago but 0 purchases in 365 days")]
@@ -262,31 +285,39 @@ for edit, what in bad:
         refused = False
     except ValueError:
         refused = True
+    assert refused and problems, what
     print(f"   {what:48s}: rejected {refused} | {problems[0] if problems else '-'}")
 app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
 app.run()
 app.button(key="example_high").click().run()
 app.number_input(key="h_past_repeat_rate").set_value(1.5).run()
 app.button(key="predict").click().run()
+assert not app.exception and app.warning and not app.metric
 print(f"   app, repeat rate 1.5: warning shown: {bool(app.warning)} | metrics shown: {bool(app.metric)} | "
       f"source caption: {[c.value.split('.')[0] for c in app.caption if c.value.startswith('History')]}")
 app.button(key="reset_history").click().run()
 app.button(key="predict").click().run()
-print(f"   after Reset to train.csv values: probability {[m.value for m in app.metric if m.label == 'Probability']} | "
+assert not app.exception and app.metric
+app.number_input(key="h_days_since_previous_purchase").set_value(50.0).run()
+assert not app.metric, "A history edit left the old result visible"
+app.button(key="predict").click().run()
+assert not app.exception and app.warning and not app.metric
+app.button(key="reset_history").click().run()
+app.button(key="predict").click().run()
+assert not app.exception and app.metric
+print(f"   after Reset history: probability {[m.value for m in app.metric if m.label == 'Probability']} | "
       f"exceptions {len(app.exception)}")
 
 print("\nk) campaign planner")
-batch = predict_batch(test, artifacts).assign(customer_id=test["customer_id"].to_numpy())
+batch = full.assign(customer_id=test["customer_id"].to_numpy(), purchase_date=test["purchase_date"].to_numpy())
 batch["percentile"] = relative_position(batch["probability"].to_numpy(), oof)
-_, everyone, _ = campaign(batch, oof, 1.0)
-overall = 1 - own["label"].mean()
-print(f"   100%: share that didn't return {everyone:.4f} = overall in oof_predictions.csv {overall:.4f}: "
-      f"{abs(everyone - overall) < 1e-12}")
+latest = batch.sort_values(["purchase_date", "ID"]).drop_duplicates("customer_id", keep="last")
 for share in [0.05, 0.2, 0.5, 1.0]:
-    selected, not_returned, expected = campaign(batch, oof, share)
+    selected, rate, expected = campaign(batch, oof, share)
     download = pd.read_csv(io.StringIO(campaign_list(selected).to_csv(index=False)))
-    print(f"   {share:4.0%}: {len(selected):3d} of {len(batch)} selected (ceil({share:.0%} x {len(batch)}) = "
-          f"{int(np.ceil(share * len(batch)))}) | didn't return in validation {not_returned:.0%} -> about {expected:.0f} | "
-          f"CSV rows {len(download)}, columns {list(download.columns)} | highest probability selected "
-          f"{selected['probability'].max():.2f} <= lowest left out "
-          f"{batch.drop(selected.index)['probability'].min() if share < 1 else float('nan'):.2f}")
+    assert download["customer_id"].is_unique
+    assert len(download) == math.ceil(share * customers_total)
+    assert download["ID"].tolist() == latest.sort_values(["probability", "ID"]).head(len(download))["ID"].tolist()
+    assert 0 <= expected <= len(download) and np.isclose(rate * len(download), expected)
+    print(f"   {share:4.0%}: {len(selected):3d} of {customers_total} customers selected, "
+          f"estimated non-returns {expected:.1f} ({rate:.1%})")
