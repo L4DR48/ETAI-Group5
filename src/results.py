@@ -93,6 +93,7 @@ def save_regression_run(results_dir: str, run: str, config: dict, report_text: s
         f"anomaly={preprocessing.get('anomaly', {}).get('method', 'none')}\n"
         f"log1p on: {preprocessing.get('log1p_columns') or 'no column'}\n"
         f"Capping: {'off' if not preprocessing.get('cap_quantiles') else str(preprocessing['cap_quantiles']) + ' on ' + str(preprocessing.get('cap_columns') or 'every numeric column')}\n"
+        f"Engineered features: {preprocessing.get('engineered_features') or 'none'}\n"
         f"CV: {cv['n_splits']} time-based folds  initial_train_fraction={cv['initial_train_fraction']}  "
         f"label gap={cv['label_horizon_days']} days  gap rows as history={cv.get('gap_rows_as_history', True)}\n"
         f"Metrics: {regression['metrics']}  selection metric: {regression['selection_metric']} (lower is better)\n"
