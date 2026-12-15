@@ -227,30 +227,6 @@ tuning:
       model__depth: {type: int, low: 3, high: 8}
       model__l2_leaf_reg: {type: float, low: 1.0, high: 30.0, log: true}
 
-# Presets for regression.preprocessing, picked by alias below. Only the YAML alias changes between runs.
-regression_presets:
-  # Final setup: money columns in EUR (no log1p, no capping); counts and gaps keep their log1p.
-  money_eur: &money_eur
-    engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate"]
-    categorical_features: ["payment_type", "salesperson", "commercial_zone",
-                           "transport_method", "warehouse", "document_series"]
-    cap_quantiles: null
-    log1p_columns: ["days_since_previous_purchase", "prior_purchase_count", "prior_mean_gap_days",
-                    "prior_std_gap_days", "purchase_count_30d", "purchase_count_90d", "purchase_count_180d",
-                    "purchase_count_365d", "gap_ratio"]
-  # Ablation: the classifier's shared log1p + capping on the money columns (same 4 engineered features).
-  money_classifier: &money_classifier
-    engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate"]
-  # Experiment: final setup plus the spend_pace_ratio feature.
-  money_eur_pace: &money_eur_pace
-    engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "spend_pace_ratio"]
-    categorical_features: ["payment_type", "salesperson", "commercial_zone",
-                           "transport_method", "warehouse", "document_series"]
-    cap_quantiles: null
-    log1p_columns: ["days_since_previous_purchase", "prior_purchase_count", "prior_mean_gap_days",
-                    "prior_std_gap_days", "purchase_count_30d", "purchase_count_90d", "purchase_count_180d",
-                    "purchase_count_365d", "gap_ratio"]
-
 regression:                                          
   # Spend columns kept in EUR: no log1p and no capping on the money columns (the big customers are the ones the
   # error is made of, so squeezing them hides what RMSE measures). The counts and gaps keep their log1p.
@@ -258,8 +234,14 @@ regression:
 
   # Use only training purchases for validation history, just as at prediction time.
   cv: {gap_rows_as_history: false}
-  # PREPROCESSING: change only the alias on the next line (money_eur | money_classifier | money_eur_pace).
-  preprocessing: *money_eur
+  preprocessing:
+    engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate"]
+    categorical_features: ["payment_type", "salesperson", "commercial_zone",
+                           "transport_method", "warehouse", "document_series"]
+    cap_quantiles: null
+    log1p_columns: ["days_since_previous_purchase", "prior_purchase_count", "prior_mean_gap_days",
+                    "prior_std_gap_days", "purchase_count_30d", "purchase_count_90d", "purchase_count_180d",
+                    "purchase_count_365d", "gap_ratio"]
   log_target: false
   explain:
     enabled: false                    # TRUE only for the final run. Save global and individual spend plots with the run report.
