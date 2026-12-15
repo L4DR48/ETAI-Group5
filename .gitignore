@@ -230,5 +230,6 @@ results/*
 !results/runs_regression.csv
 !results/runs.csv
 !results/regression/
-models/
+models/*
+!models/oof_predictions.csv
 predictions.csv
