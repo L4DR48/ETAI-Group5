@@ -49,6 +49,9 @@ def prediction_paths(config, input_path=None, output_path=None, regression_outpu
     spend_model = (config.get("client") or {}).get("regression_model_path")
     if spend_model:
         protected.append(Path(spend_model))
+    oof = (config.get("client") or {}).get("oof_path", "models/oof_predictions.csv")
+    if oof:
+        protected.append(Path(oof))
 
     if input_path or output_path or regression_output:
         protected.extend([official, official_spend])

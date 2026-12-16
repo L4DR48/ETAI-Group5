@@ -336,6 +336,6 @@ client:                                             # the client interface (stre
   # Spend that separates high from low in the segments: "median" (median spend of the customers who came
   # back in train, after cleaning) or a number in EUR
   spend_cut: "median"
-  # Out-of-fold predictions of the saved model (python scripts/make_oof.py): the relative position, the
-  # calibration chart and the campaign planner use them, never the model's predictions on train.csv
+  # main.py saves validation probabilities and the classifier run ID here. The app
+  # uses matching runs for purchase percentiles, calibration and campaign estimates.
   oof_path: "models/oof_predictions.csv"

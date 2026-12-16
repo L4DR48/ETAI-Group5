@@ -30,15 +30,16 @@ HISTORY_COLUMNS = (["prior_purchase_count", "prior_total_spend", "prior_mean_pur
                     "prior_std_gap_days"]
                    + [f"{kind}_{days}d" for days in WINDOWS for kind in ("purchase_count", "spend")])
 
-# The history columns the user may edit in the app (the main ones), with their labels. The others stay as
-# computed, except two that follow from these (apply_history_edits): prior_total_spend moves with
-# spend_365d and prior_mean_purchase_value = prior_total_spend / prior_purchase_count.
+# Editing a recent purchase also requires matching counts and amounts in shorter windows.
 EDITABLE_HISTORY = {
     "days_since_previous_purchase": "Days since the last purchase",
     "purchase_count_365d": "Purchases in the last 365 days",
     "spend_365d": "Spend in the last 365 days (EUR)",
     "prior_purchase_count": "Purchases before this one (all time)",
     "past_repeat_rate": "Past repeat rate (0-1)",
+    **{f"{kind}_{days}d": f"{label} in the last {days} days{unit}"
+       for days in WINDOWS[:-1] for kind, label, unit in
+       (("purchase_count", "Purchases", ""), ("spend", "Spend", " (EUR)"))},
 }
 
 # Short names of the anonymised categories, for the screens only: "Maybe Tomorrow Payment 7" is shown
@@ -60,6 +61,23 @@ ACTIONS = {
 
 # --- Loading -----------------------------------------------------------------------------------
 
+def load_oof(path, run):
+    """Only use validation scores from the classifier currently loaded by the app."""
+    if not path or not run or not os.path.isfile(path):
+        return None
+    try:
+        table = pd.read_csv(path, dtype={"model_run": str})
+    except (OSError, ValueError):
+        return None
+    required = {"model_run", "ID", "fold", "label", "probability"}
+    if (table.empty or not required.issubset(table) or table[list(required)].isna().any().any()
+            or not table["model_run"].eq(str(run)).all() or not table["ID"].is_unique
+            or not table["label"].isin([0, 1]).all()
+            or not pd.to_numeric(table["probability"], errors="coerce").between(0, 1).all()):
+        return None
+    return table
+
+
 def load_artifacts(config):
     """Everything a prediction needs: the classification model saved by main.py, the regression
     model if it exists yet (client.regression_model_path), train.csv (history and labels),
@@ -79,7 +97,7 @@ def load_artifacts(config):
     # Out-of-fold predictions (scripts/make_oof.py): honest probabilities for the relative position,
     # the calibration chart and the campaign planner. None until the script has been run.
     oof_path = client.get("oof_path", "models/oof_predictions.csv")
-    artifacts["oof"] = pd.read_csv(oof_path) if os.path.exists(oof_path) else None
+    artifacts["oof"] = load_oof(oof_path, bundle.get("run"))
     artifacts["cuts"] = {"probability": bundle["threshold"],
                          "spend": spend_cut(history, client.get("spend_cut", "median")) if regression else None}
     return artifacts
@@ -171,7 +189,8 @@ def engineered_rows(new, history, customers, label_horizon_days=90, past_repeat_
     engineered = add_candidate_features(cleaned, customers, labelled=history, label_horizon_days=label_horizon_days,
                                         past_repeat_smoothing=past_repeat_smoothing)
     if edits and "past_repeat_rate" in edits:          # learnt from the labels; an edit replaces it
-        engineered["past_repeat_rate"] = float(edits["past_repeat_rate"])
+        rate = edits["past_repeat_rate"]
+        engineered["past_repeat_rate"] = np.nan if rate is None else float(rate)
     return engineered.set_index("ID")
 
 
@@ -239,16 +258,19 @@ def predict_one(purchase, artifacts, edits=None):
     result = _predict_rows(new, artifacts, edits).iloc[0]
     spend = None if artifacts["regression"] is None else float(result["spend"])
     past = past_repeat_features(new, artifacts["history"], artifacts["horizon"], artifacts["smoothing"]).iloc[0]
+    recency = values["days_since_previous_purchase"]
+    previous = ((pd.Timestamp(row["purchase_date"]) - pd.Timedelta(days=recency)).date()
+                if recency is not None else None)
     return {
         "probability": float(result["probability"]), "decision": bool(result["decision"]),
         "threshold": artifacts["bundle"]["threshold"], "spend": spend,
         "expected_value": None if spend is None else float(result["expected_value"]),
         "segment": result["segment"], "is_new_customer": not values["prior_purchase_count"],
         "history_summary": {"purchases": int(values["prior_purchase_count"] or 0),
-                            "last_purchase": last_purchase(row["customer_id"], row["purchase_date"], artifacts["history"]),
+                            "last_purchase": previous,
                             "spend_365d": values["spend_365d"], "past_repeat_rate": float(values["past_repeat_rate"]),
                             "labels_known": int(past["past_labels_known"])},
-        "edits": edits, "row": row,
+        "edits": edits, "row": row, "history_values": values,
     }
 
 
@@ -270,10 +292,10 @@ def apply_history_edits(cleaned, edits):
       prior_mean_purchase_value = prior_total_spend / prior_purchase_count (as cleaning does, notebook 01, 3.2);
       customer_tenure_days is at least the days since the last purchase (the first one can't be later);
       no earlier purchase: total spend 0 and tenure 0, as for a first purchase in train.csv.
-    The other history columns (30/90/180-day windows, min/max/std of the values, gaps) stay as computed.
+    Min/max/std of prior purchase values and the historical gaps stay as computed.
     past_repeat_rate is not a cleaned column: engineered_rows sets it afterwards."""
     out = cleaned.copy()
-    if "spend_365d" in edits:
+    if edits.get("spend_365d") is not None:
         old = out["spend_365d"]
         new = float(edits["spend_365d"])
         out["prior_total_spend"] = (out["prior_total_spend"] + (new - old).where(old.notna(), 0)).clip(lower=new)
@@ -288,83 +310,95 @@ def apply_history_edits(cleaned, edits):
 
 
 def check_history(values):
-    """What doesn't fit together in a history (values from history_values), as sentences; [] if fine.
-    Shorter windows <= 365 days <= all time (purchases and spend), recency >= 0, rate in [0, 1],
-    whole purchase counts, and the recency agrees with the 365-day count and with having any purchase."""
+    """Check edits against every nested window, including its first day."""
     problems = []
-    def number(col):
-        return values.get(col)
-    for kind, total, label in [("purchase_count", "prior_purchase_count", "purchases"),
-                               ("spend", "prior_total_spend", "spend")]:
-        chain = [(f"{days} days", number(f"{kind}_{days}d")) for days in WINDOWS] + [("all time", number(total))]
-        known = [(name, v) for name, v in chain if v is not None]
-        for (short, a), (long, b) in zip(known, known[1:]):
-            if a > b + 0.01:
-                problems.append(f"{label} in the last {short} ({a:,.0f}) is more than in the last {long} ({b:,.0f})"
-                                .replace("the last all time", "all time"))
-    for col in ["prior_purchase_count", "purchase_count_365d", "spend_365d"]:
-        if number(col) is not None and number(col) < 0:
-            problems.append(f"{EDITABLE_HISTORY[col].lower()} can't be negative")
-    for col in ["prior_purchase_count", "purchase_count_365d"]:
-        if number(col) is not None and number(col) != round(number(col)):
-            problems.append(f"{EDITABLE_HISTORY[col].lower()} must be a whole number")
-    days, count, count_365 = (number("days_since_previous_purchase"), number("prior_purchase_count"),
-                              number("purchase_count_365d"))
-    if days is not None and days < 0:
-        problems.append("days since the last purchase can't be negative")
-    if count == 0 and days is not None:
-        problems.append("a customer with no earlier purchase has no days since the last purchase (leave it empty)")
-    if count and count > 0 and days is None:
-        problems.append("days since the last purchase is needed when there are earlier purchases")
-    if days is not None and days >= 0 and count_365 is not None:
-        if days <= 365 and count_365 == 0:
-            problems.append(f"the last purchase was {days:.0f} days ago, so there is at least 1 purchase in the last 365 days")
-        if days > 365 and count_365 > 0:
-            problems.append(f"the last purchase was {days:.0f} days ago, so there are no purchases in the last 365 days")
-    rate = number("past_repeat_rate")
-    if rate is not None and not 0 <= rate <= 1:
+    days = values.get("days_since_previous_purchase")
+    if days is not None and (not math.isfinite(days) or days < 1 or days != int(days)):
+        problems.append("days since the last purchase must be a positive whole number")
+        days = None
+    rate = values.get("past_repeat_rate")
+    if rate is None or not 0 <= rate <= 1:
         problems.append("the past repeat rate must be between 0 and 1")
+
+    previous_count, previous_spend = 0, 0
+    for window in (*WINDOWS, None):
+        period = f"the last {window} days" if window else "the full history"
+        count = values.get(f"purchase_count_{window}d" if window else "prior_purchase_count")
+        spend = values.get(f"spend_{window}d" if window else "prior_total_spend")
+        if count is None or not math.isfinite(count) or count < 0 or count != int(count):
+            problems.append(f"purchases in {period} must be a non-negative whole number")
+            continue
+        if count < previous_count:
+            problems.append(f"purchases in {period} cannot be fewer than in a shorter window")
+        if window is None:
+            if (count > 0) != (days is not None):
+                problems.append("enter days since the last purchase only for customers with earlier purchases")
+        elif days is not None and (days <= window) != (count > 0):
+            expected = "at least one purchase" if days <= window else "zero purchases"
+            problems.append(f"a last purchase {days:.0f} days ago requires {expected} in {period}")
+        if spend is not None:
+            if not math.isfinite(spend) or spend < 0:
+                problems.append(f"spend in {period} must be a non-negative amount")
+            elif count == 0 and spend > 0.01:
+                problems.append(f"spend in {period} must be zero when there are no purchases")
+            elif previous_spend is not None and spend < previous_spend - 0.01:
+                problems.append(f"spend in {period} cannot be lower than in a shorter window")
+            elif count == previous_count and previous_spend is not None and spend > previous_spend + 0.01:
+                problems.append(f"spend in {period} must match the shorter window with the same purchases")
+        previous_count, previous_spend = count, spend
     return problems
 
 
 # --- Out-of-fold predictions: relative position, calibration, campaign -------------------------------
 
 def relative_position(probability, oof):
-    """Percentage of the out-of-fold probabilities (scripts/make_oof.py) below `probability`: "more likely
-    to return than X% of customers". Never the model's predictions on train.csv: it has seen those rows,
-    so they are over-confident."""
+    """Percent of validation purchases with a strictly lower return score."""
     sorted_oof = np.sort(oof["probability"].to_numpy())
     return 100 * np.searchsorted(sorted_oof, probability, side="left") / len(sorted_oof)
 
 
+def _score_groups(oof, bins):
+    """Group similar validation scores together, keeping ties in the same group."""
+    p = oof["probability"].to_numpy()
+    cuts = np.unique(np.quantile(p, np.arange(1, bins) / bins, method="lower"))
+    cuts = cuts[cuts < p.max()]
+    groups = oof.groupby(np.searchsorted(cuts, p, side="left"))
+    table = groups.agg(mean_probability=("probability", "mean"), returned=("label", "mean"),
+                       rows=("label", "size"))
+    return table, cuts
+
+
 def calibration_table(oof, bins=10):
-    """Reliability diagram data: the out-of-fold rows in `bins` groups of equal size (quantiles of the
-    probability); per group the mean probability, the share that really returned and the number of rows."""
-    group = pd.qcut(oof["probability"], bins, duplicates="drop")
-    return (oof.groupby(group, observed=True)
-               .agg(mean_probability=("probability", "mean"), returned=("label", "mean"), rows=("label", "size"))
-               .reset_index(drop=True))
-
-
-def lowest_share(table, share):
-    """The `share` (0-1] of the rows of `table` with the LOWEST probability (at least 1 row)."""
-    n = max(1, math.ceil(share * len(table)))
-    return table.sort_values("probability", kind="stable").head(n)
+    """Each point compares the mean prediction with the observed return frequency."""
+    return _score_groups(oof, bins)[0]
 
 
 def campaign(predictions, oof, share):
-    """Campaign planner: the `share` of the purchases with the lowest probability of returning, and what
-    the same rule gave out of fold: the share of those rows that really did not return. The expected
-    number of non-returns is that share times the customers selected (not the sum of 1 - probability:
-    the probabilities are not calibrated frequencies)."""
-    selected = lowest_share(predictions, share)
-    not_returned = 1 - lowest_share(oof, share)["label"].mean()
-    return selected, float(not_returned), float(not_returned * len(selected))
+    """Rank one current purchase per customer, after scoring all purchases independently.
+
+    Estimate non-returns using the calibration chart's historical frequencies.
+    Keeping only the last validation row per customer would select for inactivity
+    because the later purchases that reveal a return would replace earlier rows.
+    """
+    if not 0 < share <= 1:
+        raise ValueError("Choose a share greater than zero and at most one.")
+    dates = pd.to_datetime(predictions["purchase_date"], errors="coerce")
+    if dates.isna().any() or predictions["customer_id"].isna().any():
+        raise ValueError("Each purchase needs a date and customer ID.")
+    latest = (predictions.assign(_date=dates).sort_values(["_date", "ID"])
+              .drop_duplicates("customer_id", keep="last").drop(columns="_date"))
+    count = math.ceil(round(share * len(latest), 12))
+    selected = latest.sort_values(["probability", "ID"]).head(count)
+    table, cuts = _score_groups(oof, 10)
+    groups = np.searchsorted(cuts, selected["probability"], side="left")
+    nonreturns = 1 - table["returned"].to_numpy()[groups]
+    return selected, float(nonreturns.mean()), float(nonreturns.sum())
 
 
 def campaign_list(selected):
-    """The download of the campaign planner: purchase ID, customer, probability and percentile."""
-    return selected[[col for col in ["ID", "customer_id", "probability", "percentile"] if col in selected]]
+    """One contact per row, with the purchase used to score that customer."""
+    fields = ["ID", "customer_id", "purchase_date", "probability", "percentile"]
+    return selected[[col for col in fields if col in selected]]
 
 
 def predict_batch(df, artifacts, one_by_one=False):
