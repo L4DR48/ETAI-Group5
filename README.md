@@ -120,9 +120,12 @@ scores first. The report lists Optuna trials only when tuning ran. An empty
 search space is reported as skipped.
 
 Look in `results/regression/` for the report and `explain_<run>/` for the
-permutation importance, SHAP and LIME plots. The default local examples are
-training purchases near the 10th and 90th percentiles of predicted spend.
-Set `regression.explain.ids` to choose other eligible training IDs. Setting
+permutation importance, SHAP and LIME plots. As for the classifier, SHAP and LIME
+explain `test.csv` purchases, which the final model never trained on; the training
+returners are only the reference ("an average purchase"). The default local examples
+are the purchases near the 10th and 90th percentiles of predicted spend. Set
+`regression.explain.ids` to choose other `test.csv` IDs. The explanations run after
+the model and the report are saved, so a problem there never costs the run. Setting
 `regression.explain.enabled` to `false` skips the plots. The model still saves
 a sample of training returners for the app's **Explanation → Spend model** view.
 
