@@ -8,7 +8,8 @@ b) predict_one gives predict.py's probability for 50 test.csv rows. "Exactly" me
    calls of predict.py differ in the last digit of a float (about 2e-16). The decisions must be identical.
 c) a returning and a new customer (an ID not in train.csv) get a result without errors.
 d) predict_batch: two rows of the same customer give what each gives alone (rows never use each other),
-   and the whole of test.csv in one call equals predicting each row in its own call.
+   and the whole of test.csv in one call equals predicting each row in its own call. The detail of a row
+   (predict_one, in the Batch file page) has the probability of the table.
 e) explain_purchase groups SHAP contributions by original variable (with a stand-in src/explain.py).
 f) Single purchases show only conditional spend. Batch summaries count purchases and customers separately.
 g) the short category names ("Payment 7") are only shown: the form sends the original train.csv label, whose
@@ -147,6 +148,13 @@ print(f"   all of test.csv in one call: {len(full)} rows | same as predict.py: p
       f"{np.abs(full['probability'] - reference['probability']).max() < TOLERANCE} | decisions: "
       f"{np.array_equal(full['decision'].astype(int), reference['repeat_purchase_90d'])}")
 print(full.head(3).to_string(index=False))
+records = test.to_dict("records")                                        # as the app opens a row of the table
+for i in [0, 1, len(test) // 2, len(test) - 1]:
+    detail, line = predict_one(records[i], artifacts), full.iloc[i]
+    assert detail["row"]["ID"] == line["ID"] and detail["decision"] == line["decision"]
+    assert abs(detail["probability"] - line["probability"]) < TOLERANCE
+    assert detail["spend"] is None or np.isclose(detail["spend"], line["spend"], atol=1e-6)
+    print(f"   detail of purchase {line['ID']}: {detail['probability']:.4f} = the batch table")
 
 print("\ne) explain_purchase with src/explain.py; with a stand-in, contributions summed per variable")
 row = predict_one(returning, artifacts)["row"]
@@ -219,6 +227,10 @@ if artifacts["regression"] is not None:
     np.testing.assert_array_equal(summary["distinct_customers"], grouped["customer_id"].nunique())
     np.testing.assert_allclose(summary["mean_expected_spend"], grouped["weighted"].mean())
 print("   batch", values)
+app.button(key="use_test").click().run()                                 # test.csv without uploading it
+assert not app.exception, app.exception
+assert {m.label: m.value for m in app.metric} == values
+assert any("Click a purchase in the table" in i.value for i in app.info)
 open_page(app, "About the model")
 assert not app.exception, app.exception
 assert any(str(bundle["run"]) in c.value for c in app.caption)

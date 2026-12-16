@@ -165,7 +165,9 @@ example, a purchase 20 days ago must appear in all four windows.
 keeps one row per customer, using the latest date and the highest purchase ID
 on that date. It ranks these customers by their return probability, lowest first,
 and rounds the requested number up. For the supplied test file, 20% selects
-42 of 206 distinct customers from 986 purchases.
+42 of 206 distinct customers from 986 purchases. **Use test.csv** loads that file
+without an upload. Selecting a row of the table opens that purchase with the same
+cards and tabs as New purchase, and the same probability as the table.
 
 For each selected customer, the planner uses the non-return rate in the
 corresponding validation score group. Adding these rates estimates the number

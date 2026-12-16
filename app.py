@@ -18,7 +18,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import yaml
 
-from src.client import (ACTIONS, EDITABLE_HISTORY, NOT_IN_CUSTOMERS, NOT_RECORDED, add_profiles, at_risk_customers,
+from src.client import (ACTIONS, EDITABLE_HISTORY, HISTORY_COLUMNS, NOT_IN_CUSTOMERS, NOT_RECORDED, add_profiles, at_risk_customers,
                         calibration_table, campaign, campaign_list, category_levels, category_name, check_history,
                         compare_to_train, customer_profiles, customer_purchases, explain_purchase, group_outcomes,
                         history_values, load_artifacts, predict_batch, predict_one, purchase_outcomes,
@@ -105,6 +105,15 @@ def batch_predictions(purchases, run, spend_run):
     doesn't predict the file again; `run` and `spend_run` only refresh the cache when a model changes."""
     _, artifacts = get_artifacts()
     return predict_batch(purchases, artifacts)
+
+
+@st.cache_data(show_spinner="Opening the purchase…", max_entries=50)
+def purchase_detail(record, run, spend_run):
+    """One row of a batch file, predicted and explained. predict_one completes the row exactly as predict_batch
+    does, so the probability is the one in the table."""
+    _, artifacts = get_artifacts()
+    result = predict_one(record, artifacts)
+    return result | {"explanation": explain_purchase(result["row"], artifacts)}
 
 
 def model_info():
@@ -361,7 +370,9 @@ def new_purchase_page():
         elif not problems:
             show_empty_state()
     if state["result"]:
-        show_tabs(state["result"])
+        purchases = test_purchases()
+        show_tabs(state["result"], purchases, batch_predictions(purchases, *RUNS), "test.csv")
+        show_purchase_summary(purchases, batch_predictions(purchases, *RUNS), show_actions=True)
 
 
 def show_empty_state():
@@ -379,8 +390,13 @@ def show_result(result):
     color = DECISIONS[decision]
     with st.container(border=True):
         card_header("Prediction", "insights")
-        who = "New customer" if result["is_new_customer"] else f"Customer {row['customer_id']}"
-        st.markdown(f":gray[{who} · {pd.Timestamp(row['purchase_date']):%d %b %Y} · {row['Total a Pagar']:,.2f} EUR]")
+        if row["ID"] != -1:                                              # -1 = typed in the form; else a row of a file
+            who = f"Purchase {row['ID']} · Customer {row['customer_id']}"
+        else:
+            who = "New customer" if result["is_new_customer"] else f"Customer {row['customer_id']}"
+        total = pd.to_numeric(row["Total a Pagar"], errors="coerce")
+        amount = "total not recorded" if pd.isna(total) else f"{total:,.2f} EUR"
+        st.markdown(f":gray[{who} · {pd.Timestamp(row['purchase_date']):%d %b %Y} · {amount}]")
         cards = st.columns(3 if result["spend"] is not None else 2)
         cards[0].metric("Probability", f"{probability:.2%}", border=True, help="Chance of buying again within 90 days.")
         cards[1].metric("Decision", f":{color}[{decision}]", border=True,
@@ -418,15 +434,18 @@ def show_result(result):
             reasons_list(result["explanation"]["contributions"], 3)
 
 
-def show_tabs(result):
+def show_tabs(result, purchases, predictions, source, history_note=None):
+    """The three tabs under a prediction. `purchases` and `predictions`: the file shown in the segment map."""
     tabs = st.tabs([":material/history: Customer history", ":material/lightbulb: Explanation",
                     ":material/scatter_plot: Segment map"])
     with tabs[0]:
+        if history_note:
+            st.caption(history_note)
         history_tab(result)
     with tabs[1]:
         explanation_tab(result)
     with tabs[2]:
-        segment_map(result)
+        segment_map(result, purchases, predictions, source)
 
 
 def history_tab(result):
@@ -445,6 +464,9 @@ def history_tab(result):
     with st.container(border=True):
         st.markdown("**Past purchases**")
         past = customer_purchases(row["customer_id"], row["purchase_date"], history)
+        if past.empty:
+            st.caption("This customer has no earlier purchases in train.csv.")
+            return
         fig = go.Figure(go.Scatter(x=past["purchase_date"], y=past["Total a Pagar"], mode="markers+lines",
                                    marker=dict(color=PRIMARY, size=7), line=dict(color=LIGHT),
                                    customdata=past[["payment_type", "transport_method"]],
@@ -526,11 +548,9 @@ def show_purchase_summary(purchases, predictions, show_actions=False):
     })
 
 
-def segment_map(result):
-    """This purchase among the test.csv purchases. Not the training rows: the final model has seen them
-    and is over-confident on them."""
-    purchases = test_purchases()
-    predictions = batch_predictions(purchases, *RUNS)
+def segment_map(result, purchases, predictions, source):
+    """This purchase among those of a file: test.csv, or the uploaded one. Not the training rows: the final model
+    has seen them and is over-confident on them."""
     threshold = result["threshold"]
     if regression is None:
         with st.container(border=True):
@@ -546,17 +566,24 @@ def segment_map(result):
         return
     cuts = artifacts["cuts"]
     hover = "<br>Return probability %{x:.2%}<br>Spend if they return %{y:,.2f} EUR<extra></extra>"
-    points = predictions.assign(date=pd.to_datetime(purchases["purchase_date"]).dt.strftime("%d %b %Y").to_numpy())
-    same = purchases["customer_id"].eq(result["row"]["customer_id"]).to_numpy() & (not result["is_new_customer"])
-    own, others = points[same], points[~same]
+    row = result["row"]
+    points = predictions.assign(customer_id=purchases["customer_id"].to_numpy(),
+                                date=pd.to_datetime(purchases["purchase_date"]).to_numpy())
+    points = points[points["ID"] != row["ID"]]                           # the star is drawn on its own
+    same = points["customer_id"].eq(row["customer_id"])
+    if row["ID"] == -1 and result["is_new_customer"]:                    # the form's made-up ID belongs to nobody
+        same[:] = False
+    own, others = points[same].sort_values(["date", "ID"]), points[~same]
     fig = go.Figure(go.Scatter(x=others["probability"], y=others["spend"], mode="markers",
                                marker=dict(color=PRIMARY, size=6, opacity=0.4), customdata=others[["ID"]],
                                hovertemplate="ID %{customdata[0]}" + hover, name="Other purchases"))
-    if len(own):
-        fig.add_trace(go.Scatter(x=own["probability"], y=own["spend"], mode="markers",
-                                 name="This customer's other purchases (test.csv)",
+    if len(own):                                                         # joined by a line in date order
+        own = own.assign(when=own["date"].dt.strftime("%d %b %Y"))
+        own.iloc[-1, own.columns.get_loc("when")] += " (most recent)"
+        fig.add_trace(go.Scatter(x=own["probability"], y=own["spend"], mode="lines+markers",
+                                 name=f"This customer's other purchases ({source})", line=dict(color=SAME_CUSTOMER, width=1),
                                  marker=dict(color=SAME_CUSTOMER, size=10, line=dict(color="white", width=1.5)),
-                                 customdata=own[["ID", "date", "segment"]],
+                                 customdata=own[["ID", "when", "segment"]],
                                  hovertemplate="ID %{customdata[0]} · %{customdata[1]}"
                                                + hover.replace("<extra>", "<br>%{customdata[2]}<extra>")))
     fig.add_trace(go.Scatter(x=[result["probability"]], y=[result["spend"]], mode="markers", name="This purchase",
@@ -569,11 +596,11 @@ def segment_map(result):
     with st.container(border=True):
         st.markdown("**Where this purchase stands**")
         show_chart(fig, 420, legend=dict(orientation="h", y=1.1))
-        mine = (f"Large dark dots: this customer's {len(own):,} other purchase{'s' if len(own) > 1 else ''} in test.csv."
-                if len(own) else "This customer has no other purchases in test.csv.")
-        st.caption(f"Star: this purchase. {mine} Small dots: {len(others):,} purchases from other customers (test.csv).  \n"
+        mine = (f"This customer has no other purchases in {source}." if own.empty else
+                f"Large dark dots: this customer's {len(own):,} other purchase{'s' if len(own) > 1 else ''} in {source}"
+                + (", joined in date order." if len(own) > 1 else "."))
+        st.caption(f"Star: this purchase. {mine} Small dots: {len(others):,} purchases from other customers ({source}).  \n"
                    f"Dotted lines: return threshold ({cuts['probability']:.2f}) and spend cutoff ({cuts['spend']:,.0f} EUR).")
-    show_purchase_summary(purchases, predictions, show_actions=True)
 
 
 # --- Page: batch file -----------------------------------------------------------------------------
@@ -601,12 +628,33 @@ def read_upload(upload):
     return new
 
 
+def forget_batch():
+    """Another file: the old purchases go, and the new table key drops the selected row."""
+    st.session_state["batch"] = None
+    st.session_state["batch_number"] = st.session_state.get("batch_number", 0) + 1
+
+
+def use_test_file():
+    forget_batch()
+    st.session_state["batch"] = ("test.csv", test_purchases())
+    st.session_state["uploader_number"] = st.session_state.get("uploader_number", 0) + 1     # an empty uploader
+
+
 def batch_page():
     page_header("Batch file", "Predict many purchases at once, then choose which customers to contact.")
+    state = st.session_state
     with st.container(border=True):
         card_header("Upload purchases", "upload_file")
-        upload = st.file_uploader("Purchases (CSV)", type="csv", label_visibility="collapsed")
-        if upload is None:
+        uploader, button = st.columns([4, 1], gap="medium", vertical_alignment="center")
+        upload = uploader.file_uploader("Purchases (CSV)", type="csv", label_visibility="collapsed", on_change=forget_batch,
+                                        key=f"batch_upload_{state.get('uploader_number', 0)}")
+        button.button("Use test.csv", icon=":material/dataset:", on_click=use_test_file, key="use_test", width="stretch")
+        if upload is not None:
+            new = read_upload(upload)
+            state["batch"] = None if new is None else ("this file", new)
+            if new is None:
+                return
+        if not state.get("batch"):
             st.markdown("One row per purchase, with the same columns as `test.csv`. "
                         "**ID**, **customer_id** and **purchase_date** are required. For example:")
             example = ["ID", "customer_id", "purchase_date", "Total a Pagar", "payment_type", "transport_method"]
@@ -614,9 +662,9 @@ def batch_page():
                 col: st.column_config.NumberColumn(format="%d") for col in ("ID", "customer_id")})
             st.caption("Each row is predicted on its own: the rows never use each other.")
             return
-        new = read_upload(upload)
-    if new is None:
-        return
+        source, new = state["batch"]                                     # kept when the page changes
+        if upload is None:
+            st.caption(f"Showing {'test.csv' if source == 'test.csv' else 'your last file'}: {len(new):,} purchases.")
     predictions = batch_predictions(new, *RUNS)
     predictions.insert(1, "customer_id", new["customer_id"].to_numpy())     # same order as the file
     if artifacts["oof"] is not None:
@@ -641,16 +689,36 @@ def batch_page():
             st.subheader("Every purchase", icon=":material/table_rows:", width="content", anchor=False)
             st.download_button("Download predictions (CSV)", predictions.to_csv(index=False), "predictions.csv",
                                "text/csv", icon=":material/download:", on_click="ignore")
-        purchases_table(predictions)
+        selected = purchases_table(predictions)
+        if selected is None:
+            st.info("Click a purchase in the table to see its details (the box on the left of its row).", icon=":material/touch_app:")
+    if selected is not None:
+        batch_detail(new, predictions, selected, source)
     campaign_planner(predictions.assign(purchase_date=new["purchase_date"].to_numpy()), has_spend)
 
 
+def batch_detail(new, predictions, position, source):
+    """The selected purchase, with the same cards and tabs as the New purchase page."""
+    result = purchase_detail(new.to_dict("records")[position], *RUNS)
+    if all(col in new for col in HISTORY_COLUMNS):                       # the rule of complete_purchase
+        where = "from the file"
+        note = ("The history comes from the file's own history columns, cleaned as in training. "
+                "The chart only shows the purchases in train.csv, so it can have fewer.")
+    else:
+        where = "rebuilt from train.csv"
+        note = "The file doesn't have all the history columns, so the history was rebuilt from train.csv."
+    st.subheader("Selected purchase", icon=":material/search:", anchor=False)
+    show_result(result | {"source": f"History: {where}"})
+    show_tabs(result, new, predictions, source, note)
+
+
 def purchases_table(predictions):
-    """The predictions on screen (the download keeps the plain values)."""
+    """The predictions on screen (the download keeps the plain values). Returns the position of the selected row."""
     view = predictions.assign(decision=[["Will return"] if d else ["Won't return"] for d in predictions["decision"]])
     if "segment" in view:
         view["segment"] = [[name] if name else [] for name in view["segment"]]
-    st.dataframe(view, hide_index=True, column_config={
+    event = st.dataframe(view, hide_index=True, on_select="rerun", selection_mode="single-row",
+                         key=f"purchases_{st.session_state.get('batch_number', 0)}", column_config={
         "ID": st.column_config.NumberColumn("Purchase ID", format="%d"),
         "customer_id": st.column_config.NumberColumn("Customer ID", format="%d"),
         "probability": st.column_config.ProgressColumn("Return probability", format="percent", min_value=0, max_value=1,
@@ -663,6 +731,7 @@ def purchases_table(predictions):
                                                         help="Spend if they return × probability of returning."),
         "segment": pills_column("Segment", SEGMENT_COLORS),
     })
+    return event.selection.rows[0] if event.selection.rows else None
 
 
 def use_share_shortcut():
