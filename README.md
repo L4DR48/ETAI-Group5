@@ -90,19 +90,23 @@ Run these commands from the project root after fitting the classifier.
 ```bash
 python main_regression.py
 python predict.py
+python predict_regression.py
 python tests/check_regression.py
 ```
 
 The first command fits the configured regressor and saves `models/regression.joblib`.
-The second loads both models and writes the classification file and
-`submissions/regression_predictions.csv`. Only predicted returners receive a row in
-the spend file. The `spend_next_90d` column estimates spend if the customer returns.
+`predict.py` writes the classification file. `predict_regression.py` reads that file
+and writes `submissions/regression_predictions.csv`, with a row for each predicted
+returner only. The `spend_next_90d` column estimates spend if the customer returns.
 Validation measures errors on actual returners with a known amount.
 
-Use `python predict.py` for the two official files. For other purchases, run
-`python predict.py orders.csv forecast.csv`. This writes `forecast.csv` and
-`forecast_regression.csv`. Add `--regression-output spend.csv` to choose a
-different spend filename. Custom exports cannot overwrite either official file.
+To get the spend for a different submission of `test.csv`, name it:
+`python predict_regression.py submissions/ATI_Group_05_Version09.csv`.
+
+For other purchases, run `python predict.py orders.csv forecast.csv`, then
+`python predict_regression.py forecast.csv --input orders.csv`, which writes
+`forecast_regression.csv`. Add `--output spend.csv` to choose another spend filename.
+Custom exports cannot overwrite either official file.
 
 Both models exclude the 90-day gap from validation history. Missing spend amounts
 are verified separately within each training window. An invoice or label that

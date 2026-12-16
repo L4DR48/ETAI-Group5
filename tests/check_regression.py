@@ -2,7 +2,7 @@
 python tests/check_regression.py [other_config.yaml]
 (needs models/model.joblib from main.py and the spend model from main_regression.py; never trains anything)
 
-a) the regression file (src.client.regression_predictions, what predict.py writes) has exactly the columns of the
+a) the regression file (src.client.regression_predictions, what predict_regression.py writes) has exactly the columns of the
    brief: ID, repeat_purchase_90d, spend_next_90d.
 b) it holds exactly the rows predict.py predicts to buy again (repeat_purchase_90d = 1): no predicted
    non-returner gets a spend, and every predicted returner gets one.

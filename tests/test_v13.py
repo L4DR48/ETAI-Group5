@@ -10,6 +10,7 @@ import pandas as pd
 import yaml
 
 from predict import main as predict_main, prediction_paths
+from predict_regression import main as spend_main, spend_paths
 
 from src.client import calibration_table, campaign, campaign_list, check_history, load_oof, relative_position
 from src.data import LABEL, add_candidate_features
@@ -129,33 +130,35 @@ class PredictionPathTests(unittest.TestCase):
         }
 
     def test_custom_exports_leave_official_paths_reserved(self):
-        self.assertEqual(prediction_paths(self.config), (self.source, self.submission, self.spend))
+        self.assertEqual(prediction_paths(self.config), (self.source, self.submission))
         self.assertEqual(prediction_paths(self.config, self.orders),
-                         (self.orders, self.root / "orders_predictions.csv", self.root / "orders_predictions_regression.csv"))
+                         (self.orders, self.root / "orders_predictions.csv"))
+        self.assertEqual(spend_paths(self.config), (self.submission, self.source, self.spend))
         out = self.root / "forecast.csv"
-        self.assertEqual(prediction_paths(self.config, self.source, out)[2], self.root / "forecast_regression.csv")
+        self.assertEqual(spend_paths(self.config, out, self.orders), (out, self.orders, self.root / "forecast_regression.csv"))
         other = self.root / "spend.csv"
-        self.assertEqual(prediction_paths(self.config, self.orders, out, other), (self.orders, out, other))
+        self.assertEqual(spend_paths(self.config, out, self.orders, other), (out, self.orders, other))
 
     def test_output_collisions_are_rejected(self):
         out = self.root / "out.csv"
         oof = self.root / "validation.csv"
         self.config["client"] = {"oof_path": str(oof)}
-        with self.assertRaises(ValueError):
-            prediction_paths(self.config, self.orders, oof)
-        for a, b in [(self.submission, None), (self.spend, None), (out, self.submission), (out, self.spend),
-                     (self.orders, None), (out, self.orders), (out, self.source), (out, self.root / "dir/../out.csv")]:
-            with self.subTest(outputs=(a, b)), self.assertRaises(ValueError):
-                prediction_paths(self.config, self.orders, a, b)
+        for target in (oof, self.submission, self.spend, self.orders, self.source):
+            with self.subTest(classification=target), self.assertRaises(ValueError):
+                prediction_paths(self.config, self.orders, target)
+        for target in (oof, self.submission, self.spend, out, self.orders, self.source,
+                       self.root / "dir/../out.csv"):
+            with self.subTest(spend=target), self.assertRaises(ValueError):
+                spend_paths(self.config, out, self.orders, target)
 
-    def test_missing_model_never_pairs_fresh_decisions_with_stale_spend(self):
+    def test_missing_model_leaves_the_spend_file_untouched(self):
         config_path = self.root / "config.yaml"
         config_path.write_text(yaml.safe_dump(self.config), encoding="utf-8")
-        self.submission.write_text("prior decisions", encoding="utf-8")
         self.spend.write_text("prior spend", encoding="utf-8")
-        with patch("predict.load_artifacts", return_value={"bundle": {}, "regression": None}), \
+        self.source.write_text("ID\n1\n", encoding="utf-8")
+        self.submission.write_text("ID,repeat_purchase_90d\n1,1\n", encoding="utf-8")
+        with patch("predict_regression.load_artifacts", return_value={"bundle": {}, "regression": None}), \
                 patch("sys.stderr", new_callable=StringIO) as stderr, self.assertRaises(SystemExit):
-            predict_main(["--config", str(config_path)])
-        self.assertIn("No files were written", stderr.getvalue())
-        self.assertEqual(self.submission.read_text(encoding="utf-8"), "prior decisions")
+            spend_main(["--config", str(config_path)])
+        self.assertIn("No spend model found", stderr.getvalue())
         self.assertEqual(self.spend.read_text(encoding="utf-8"), "prior spend")
