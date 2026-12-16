@@ -21,11 +21,14 @@ j) editing the history moves the prediction the expected way (more recent purcha
    and a history that doesn't fit together is rejected (client and app).
 k) the campaign uses each customer's latest purchase, a single contact per customer and
    the non-return frequencies of comparable validation scores.
+l) the Customers page: the short codes never mix two places, no purchase is lost in the join (a customer who is
+   not in clientes.csv keeps a group), the groups add up to the totals, and the filters change the numbers.
 """
 import io
 import math
 import sys
 import types
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -37,10 +40,12 @@ TOLERANCE = 1e-12                                     # see b): parallel sums di
 sys.path.insert(0, str(ROOT))                         # so "src" and predict.py can be imported
 from predict import predict
 from src.cleaning import clean_transactions, predictors
-from src.validation import prepare_raw
+from src.validation import prepare_raw, spend_targets
 from src.data import CATEGORICALS
-from src.client import (EDITABLE_HISTORY, HISTORY_COLUMNS, campaign, campaign_list, check_history,
-                        history_values, relative_position, category_levels, category_name, category_number, explain_purchase, history_features, load_artifacts, predict_batch,
+from src.client import (EDITABLE_HISTORY, HISTORY_COLUMNS, NOT_IN_CUSTOMERS, NOT_RECORDED, add_profiles, at_risk_customers,
+                        campaign, campaign_list, check_history, customer_profiles, group_outcomes, purchase_outcomes,
+                        history_values, relative_position, category_levels, category_name, category_number, complete_purchase,
+                        explain_purchase, history_features, load_artifacts, predict_batch,
                         predict_one)
 
 config = yaml.safe_load(open(ROOT / "config.yaml", encoding="utf-8"))
@@ -48,6 +53,34 @@ artifacts = load_artifacts(config)
 train, customers, bundle = artifacts["history"], artifacts["customers"], artifacts["bundle"]
 test = pd.read_csv(ROOT / config["data"]["test_path"])
 horizon, smoothing = artifacts["horizon"], artifacts["smoothing"]
+
+# Two returning customers typed in the app's form: one likely to return, one unlikely
+LIKELY, UNLIKELY = 258332, 702026
+FORM_DATE = date(2025, 6, 1)
+
+
+def fill_form(app, customer_id):
+    """Pick a returning customer in the app's form and set the purchase date, as a user does."""
+    app.selectbox(key="f_customer").set_value(customer_id).run()
+    app.date_input(key="f_date").set_value(FORM_DATE).run()
+
+
+def open_page(app, title):
+    """Open a page of the app's menu. AppTest.switch_page only opens pages that are files; these are
+    functions of app.py, so the page is chosen by the ID that st.navigation gave it."""
+    app._page_hash = next(page_id for page_id, page in app._registered_pages.items() if page["page_name"] == title)
+    app.run()
+
+
+def form_reference(app, customer_id):
+    """predict.py's row for the purchase in the app's form (its history rebuilt from train.csv)."""
+    purchase = {"customer_id": customer_id, "purchase_date": FORM_DATE.isoformat(),
+                "Total a Pagar": app.number_input(key="f_total").value,
+                "Total Desc_ Linha": app.number_input(key="f_discount").value,
+                **{col: app.selectbox(key=f"f_{col}").value for col in CATEGORICALS}}
+    row = complete_purchase(purchase, artifacts)
+    return predict(pd.DataFrame([row]), train, customers, bundle, horizon, smoothing).iloc[0], purchase
+
 
 print("a) history_features for every dated train.csv purchase (only its earlier purchases), vs the file")
 dated = train.dropna(subset=["purchase_date"])
@@ -136,25 +169,28 @@ del sys.modules["src.explain"], src.explain
 if saved is not None:
     sys.modules["src.explain"] = src.explain = saved
 
-print("\nf) app.py with streamlit's AppTest: start, load an example, predict, open the other pages")
+print("\nf) app.py with streamlit's AppTest: start, fill the form, predict, open the other pages")
 from streamlit.testing.v1 import AppTest
 app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
 app.run()
 print(f"   start: exceptions {len(app.exception)} | title: {app.title[0].value}")
-app.button(key="example_high").click().run()
+assert not any(b.key.startswith("example") for b in app.button if b.key)
+fill_form(app, LIKELY)
 app.button(key="predict").click().run()
 values = {m.label: m.value for m in app.metric}
 assert not app.exception, app.exception
-example_id = config["client"]["examples"]["high"]
-expected = predict(test[test["ID"] == example_id], train, customers, bundle, horizon, smoothing)["probability"].iloc[0]
+expected = form_reference(app, LIKELY)[0]["probability"]
 assert values["Probability"] == f"{expected:.2%}"
-print(f"   example {example_id} matches predict.py at {values['Probability']}")
+if artifacts["regression"] is not None:                                  # the segment map marks their test.csv purchases
+    own = test["customer_id"].eq(LIKELY).sum()
+    assert own > 1 and any(f"this customer's {own} other purchases" in c.value for c in app.caption)
+print(f"   customer {LIKELY} matches predict.py at {values['Probability']}")
 if artifacts["regression"] is not None:
-    app.button(key="example_low").click().run()
+    fill_form(app, UNLIKELY)
     app.button(key="predict").click().run()
     assert not app.exception, app.exception
     values = {m.label: m.value for m in app.metric}
-    low = full.set_index("ID").loc[config["client"]["examples"]["low"]]
+    low = predict_one(form_reference(app, UNLIKELY)[1], artifacts)
     assert values["Spend if they return"] == f"{low['spend']:,.2f} EUR"
     assert "Expected spend" not in values
     assert not any("Expected spend multiplies" in caption.value for caption in app.caption)
@@ -162,9 +198,11 @@ if artifacts["regression"] is not None:
 app.radio(key="customer_kind").set_value("New").run()
 assert not app.exception and not app.metric, "Customer change left a stale prediction"
 app.button(key="predict").click().run()
+if artifacts["regression"] is not None:
+    assert any("no other purchases in test.csv" in c.value for c in app.caption)
 print(f"   new customer + Predict: exceptions {len(app.exception)} | probability {[m.value for m in app.metric][0]} | "
       f"info: {[i.value for i in app.info][:1]}")
-app.sidebar.radio[0].set_value("Batch file").run()
+open_page(app, "Batch file")
 app.file_uploader[0].upload("test.csv", (ROOT / config["data"]["test_path"]).read_bytes(), "text/csv").run()
 assert not app.exception, app.exception
 values = {m.label: m.value for m in app.metric}
@@ -181,7 +219,7 @@ if artifacts["regression"] is not None:
     np.testing.assert_array_equal(summary["distinct_customers"], grouped["customer_id"].nunique())
     np.testing.assert_allclose(summary["mean_expected_spend"], grouped["weighted"].mean())
 print("   batch", values)
-app.sidebar.radio[0].set_value("About the model").run()
+open_page(app, "About the model")
 assert not app.exception, app.exception
 assert any(str(bundle["run"]) in c.value for c in app.caption)
 assert any(m.label == "F1, validation" for m in app.metric)
@@ -208,7 +246,6 @@ for col in CATEGORICALS:
           f"{', '.join(category_name(col, l) for l in levels[col][:5])}{', ...' if len(levels[col]) > 5 else ''}")
 app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
 app.run()
-app.button(key="example_high").click().run()
 box = app.selectbox(key="f_payment_type")
 print(f"   form: payment type options {box.options[:4]} ... | shown '{category_name('payment_type', box.value)}', "
       f"sent '{box.value}'")
@@ -228,14 +265,13 @@ print(f"   10 test rows: not edited vs predict.py, largest difference {worst:.1e
       f"edited to their own values: {worst_typed:.1e} (same: {worst_typed <= TOLERANCE})")
 app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
 app.run()
-app.button(key="example_low").click().run()
+fill_form(app, UNLIKELY)
 app.button(key="predict").click().run()
-low_id = config["client"]["examples"]["low"]
-expected = predict(test[test["ID"] == low_id], train, customers, bundle, horizon, smoothing)["probability"].iloc[0]
+expected = form_reference(app, UNLIKELY)[0]["probability"]
 shown = [m.value for m in app.metric if m.label == "Probability"][0]
 source = [c.value for c in app.caption if c.value.startswith("Line")][0]
 assert shown == f"{expected:.2%}"
-print(f"   app, example {low_id} not edited: {shown} matches predict.py | "
+print(f"   app, customer {UNLIKELY} not edited: {shown} matches predict.py | "
       f"{source.split('. ', 1)[1]}")
 
 print("\ni) relative position: from the out-of-fold predictions only")
@@ -290,8 +326,8 @@ for edit, what in bad:
     print(f"   {what:48s}: rejected {refused} | {problems[0] if problems else '-'}")
 app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
 app.run()
-app.button(key="example_high").click().run()
-app.number_input(key="h_past_repeat_rate").set_value(1.5).run()
+fill_form(app, LIKELY)
+app.number_input(key="h_past_repeat_rate").set_value(1.5)     # inside the form: sent when Predict is pressed
 app.button(key="predict").click().run()
 assert not app.exception and app.warning and not app.metric
 print(f"   app, repeat rate 1.5: warning shown: {bool(app.warning)} | metrics shown: {bool(app.metric)} | "
@@ -299,10 +335,10 @@ print(f"   app, repeat rate 1.5: warning shown: {bool(app.warning)} | metrics sh
 app.button(key="reset_history").click().run()
 app.button(key="predict").click().run()
 assert not app.exception and app.metric
-app.number_input(key="h_days_since_previous_purchase").set_value(50.0).run()
-assert not app.metric, "A history edit left the old result visible"
+app.number_input(key="h_days_since_previous_purchase").set_value(50.0)
 app.button(key="predict").click().run()
-assert not app.exception and app.warning and not app.metric
+assert not app.exception and app.warning
+assert not app.metric, "A history that doesn't fit together left the old result visible"
 app.button(key="reset_history").click().run()
 app.button(key="predict").click().run()
 assert not app.exception and app.metric
@@ -322,3 +358,38 @@ for share in [0.05, 0.2, 0.5, 1.0]:
     assert 0 <= expected <= len(download) and np.isclose(rate * len(download), expected)
     print(f"   {share:4.0%}: {len(selected):3d} of {customers_total} customers selected, "
           f"estimated non-returns {expected:.1f} ({rate:.1%})")
+
+print("\nl) customers page")
+profiles = customer_profiles(customers)
+assert len(profiles) == len(customers) and profiles["customer_id"].is_unique
+for short, full_name in [("country", "country_or_region"), ("region", "commercial_region"), ("island", "island")]:
+    assert profiles[short].nunique() == customers[full_name].nunique(dropna=False), f"{short}: two places share a code"
+    assert profiles[short].eq(NOT_RECORDED).sum() == customers[full_name].isna().sum()
+outcomes = purchase_outcomes(train)
+past = add_profiles(outcomes, profiles)
+assert past["ID"].tolist() == outcomes["ID"].tolist()
+for column in ["country", "region", "since"]:
+    table = group_outcomes(past, column)
+    assert table["purchases"].sum() == len(outcomes) and table["spend_known"].sum() == spend_targets(train).notna().sum()
+    assert np.isclose(np.average(table["repeat_rate"], weights=table["purchases"]), outcomes["returned"].mean())
+gone = outcomes["customer_id"].iloc[0]                                   # as if this customer were not in clientes.csv
+without = add_profiles(outcomes, profiles[profiles["customer_id"] != gone])
+assert len(without) == len(outcomes)
+assert without["country"].eq(NOT_IN_CUSTOMERS).equals(without["customer_id"].eq(gone))
+in_test = add_profiles(batch.drop(columns="percentile"), profiles)
+if artifacts["regression"] is not None:
+    risky = at_risk_customers(in_test)
+    expected = latest[~latest["decision"] & latest["spend"].ge(artifacts["cuts"]["spend"])]
+    assert risky["customer_id"].is_unique and set(risky["ID"]) == set(expected["ID"])
+app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
+app.run()
+open_page(app, "Customers")
+for country in [None, "CT5", "CT11"]:                                    # all, a small country, one without purchases
+    if country:
+        app.multiselect(key="c_country").set_value([country]).run()
+    assert not app.exception, app.exception
+    chosen = profiles if country is None else profiles[profiles["country"] == country]
+    values = {m.label: m.value for m in app.metric}
+    assert values["Customers"] == f"{len(chosen):,}" and values["Countries"] == str(chosen["country"].nunique())
+    assert values["Island recorded"] == f"{chosen['island'].ne(NOT_RECORDED).mean():.0%}"
+    print(f"   {country or 'all':4s}: {values} | customers at risk listed: {len(app.dataframe[0].value) if app.dataframe else 0}")

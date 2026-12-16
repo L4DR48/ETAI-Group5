@@ -155,7 +155,9 @@ The app opens in your browser at `http://localhost:8501`. Stop it with `Ctrl+C` 
 
 **New purchase** shows the decision and the share of validation purchases with
 a lower score. One customer can contribute several purchases to that comparison.
-Changing the customer, date, purchase or history clears the previous result.
+The customer and the date fill in the customer history. The purchase and the
+history can then be edited, and nothing is predicted until you press **Predict**.
+Changing the customer or the date clears the previous result.
 The history editor checks the 30, 90, 180 and 365-day windows together. For
 example, a purchase 20 days ago must appear in all four windows.
 
@@ -172,6 +174,12 @@ of non-returns over the 90 days following each selected purchase. With V13 the
 for similar scores over time. The data cannot tell us how an incentive would
 change those outcomes. The spend metric averages probability-weighted spend
 across selected customers.
+
+**Customers** describes the customers of `clientes.csv` by country, region, island
+and first year, with filters. It compares them with what happened after their
+`train.csv` purchases and with the predictions for `test.csv`, and lists the
+customers at risk. Groups with fewer than 30 purchases are greyed out. The model
+uses only `island_missing` from this table, so the page does not explain predictions.
 
 **About the model** shows the saved run's validation scores and calibration.
 The chart compares predicted and observed return rates for groups of validation

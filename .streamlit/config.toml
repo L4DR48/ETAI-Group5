@@ -1,12 +1,31 @@
-# Theme of the client interface (app.py): light background, one main colour (petrol blue).
-# Green and orange are used only in the app, for "will return" and "at risk".
+# Theme of the client interface (app.py): light background, one main colour (petrol).
+# Green and orange are used only for "will return" and "at risk" (badges, pills and charts).
 [theme]
 base = "light"
 primaryColor = "#0F766E"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F3F6F6"
+secondaryBackgroundColor = "#F3F7F7"
 textColor = "#1F2933"
-font = "sans serif"
+borderColor = "#D9E2E2"
+font = "sans-serif"
+baseRadius = "0.6rem"
+headingFontSizes = ["2rem", "1.4rem", "1.1rem"]
+headingFontWeights = [700, 600, 600]
+metricValueFontSize = "1.6rem"
+metricValueFontWeight = 600
+paddingTop = "2rem"
+greenColor = "#2E7D32"
+greenTextColor = "#256428"
+greenBackgroundColor = "#E6F2E7"
+orangeColor = "#D97706"
+orangeTextColor = "#9A4F04"
+orangeBackgroundColor = "#FDF0DD"
+grayTextColor = "#5B6770"
+grayBackgroundColor = "#EDF1F2"
+chartCategoricalColors = ["#0F766E", "#6B7280", "#2E7D32", "#D97706"]
+
+[client]
+toolbarMode = "minimal"          # no "Deploy" button for the client
 
 [browser]
 gatherUsageStats = false

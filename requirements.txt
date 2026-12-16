@@ -16,7 +16,7 @@ nbformat==5.11.1
 ipykernel==7.4.0
 
 # Client interface (app.py)
-streamlit>=1.40
+streamlit>=1.68
 
 # Explanations (src/explain.py)
 shap>=0.46
