@@ -185,14 +185,6 @@ def main():
     background = X_all.sample(n=min(len(X_all), settings.get("background_rows", 200)), random_state=seed)
     output = config.get("output", {})
     results_dir = output.get("regression_results_dir", "results/regression")
-    if settings.get("enabled", False):
-        from src.explain import choose_rows, explain_global, explain_rows
-
-        explain_dir = os.path.join(results_dir, f"explain_{run}")
-        print(f"Explaining spend predictions in {explain_dir} ...", flush=True)
-        examples = choose_rows(pipeline, X_all, settings.get("ids"), seed)
-        report += explain_global(pipeline, X_all, folds, config, explain_dir)
-        report += explain_rows(pipeline, X_all, examples, config, explain_dir)
 
     row = {"run": run, "data": config["data"]["train_path"], "model": model_type, "tuned": tuning_enabled,
            "spend_recovery": "training_window", "gap_rows_as_history": cv_config.get("gap_rows_as_history", True),
@@ -231,6 +223,25 @@ def main():
 
     print(f"\n{refit}\nFull report (per-fold tables, tuning, errors by spend): {path}"
           f"\nModel saved for the client interface: {model_path}")
+
+    # Explanations last: the model and the report are already saved, so a failure here costs neither.
+    # Explained: test.csv purchases, which the final model never trained on, cleaned the way predict.py
+    # and the app clean them (the app shows a spend for any purchase). Background ("an average
+    # purchase") and LIME's spread: the training returners.
+    if settings.get("enabled", False):
+        from src.client import model_inputs
+        from src.explain import choose_rows, explain_global, explain_rows
+
+        explain_dir = os.path.join(results_dir, f"explain_{run}")
+        print(f"\nExplaining spend predictions in {explain_dir} ...", flush=True)
+        X_test = model_inputs(load_data(config["data"]["test_path"]), load_data(config["data"]["train_path"]),
+                              customers, features, cv_config["label_horizon_days"], smoothing)
+        examples = choose_rows(pipeline, X_test, settings.get("ids"), seed)
+        report += explain_global(pipeline, X_all, folds, config, explain_dir, X_explain=X_test)
+        report += explain_rows(pipeline, X_all, examples, config, explain_dir)
+        path = save_regression_run(results_dir, run, config, report,
+                                   tuning_trials=len(study.trials) if tuning_enabled else 0)
+        print(f"Explanations added to the report: {path}")
 
 
 if __name__ == "__main__":

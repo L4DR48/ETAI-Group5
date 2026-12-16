@@ -247,7 +247,7 @@ regression:
     enabled: true                     # TRUE only for the final run. Save global and individual spend plots with the run report.
     scoring: neg_root_mean_squared_error
     background_rows: 200              # Training returners saved for SHAP and LIME in the app.
-    ids: []                           # Training IDs. Empty selects high and low predicted spend.
+    ids: []                           # test.csv IDs. Empty selects high and low predicted spend.
   # Second floor next to the mean spend: "the next 90 days spend a quarter of the last 365 days", spend_365d / 4.
   # A model that does not beat this one line is not worth its complexity
   rule: {column: "spend_365d", divisor: 4}
