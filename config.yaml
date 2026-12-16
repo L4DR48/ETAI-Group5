@@ -244,7 +244,7 @@ regression:
                     "purchase_count_365d", "gap_ratio"]
   log_target: false
   explain:
-    enabled: false                    # TRUE only for the final run. Save global and individual spend plots with the run report.
+    enabled: true                     # TRUE only for the final run. Save global and individual spend plots with the run report.
     scoring: neg_root_mean_squared_error
     background_rows: 200              # Training returners saved for SHAP and LIME in the app.
     ids: []                           # Training IDs. Empty selects high and low predicted spend.
@@ -254,8 +254,8 @@ regression:
   metrics: ["rmse", "mae", "r2"]   # all but r2 in EUR
   selection_metric: "rmse"              
   model:
-    type: "xgboost"                     # linear_regression | ridge | random_forest | hist_gradient_boosting | xgboost
-    params: {n_estimators: 300, learning_rate: 0.05, max_depth: 4, random_state: 42, n_jobs: -1}
+    type: "ridge"                     # linear_regression | ridge | random_forest | hist_gradient_boosting | xgboost
+    params: {alpha: 1.0}
     # ridge:                 {alpha: 1.0}
     # random_forest:          {n_estimators: 200, random_state: 42, n_jobs: -1}
     # linear_regression:      {}
