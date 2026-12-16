@@ -1,0 +1,110 @@
+Run: 20261215_140610  (regression)
+Data: data/train.csv  returners with a known spend  target=spend_next_90d (EUR)
+Model: random_forest  params={'n_estimators': 200, 'random_state': 42, 'n_jobs': -1}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+log1p on: ['days_since_previous_purchase', 'prior_purchase_count', 'prior_mean_gap_days', 'prior_std_gap_days', 'purchase_count_30d', 'purchase_count_90d', 'purchase_count_180d', 'purchase_count_365d', 'gap_ratio']
+Capping: off
+Engineered features: ['gap_ratio', 'tax_rate', 'island_missing', 'past_repeat_rate']
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=False
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: off
+Tuning: Optuna, 50 trials per study, 3 inner folds, nested CV, random_state=42
+============================================================
+
+Spend recovery uses only each fold's training purchases. Inner scoring uses the outer training labels.
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,539 returners (mean spend 1,771 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Configured hyperparameters: {'n_estimators': 200, 'random_state': 42, 'n_jobs': -1}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows   train  validation       gap      rmse       mae    r2
+    1   435 552.333   2,216.752 1,664.419 2,216.752 1,440.326 0.460
+    2   478 553.717   2,853.252 2,299.536 2,853.252 1,662.393 0.023
+    3   469 572.262   2,095.523 1,523.261 2,095.523 1,286.419 0.577
+
+          mean     std
+rmse 2,388.509 407.018
+mae  1,463.046 189.014
+r2       0.354   0.292
+
+rmse: train-validation gap mean = +1,829.072
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.592
+
+Second floor: the rule spend_365d / 4 (no model) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,878.074   2,099.666 221.592 2,099.666 1,357.657 0.516
+    2   478 1,923.941   2,167.669 243.728 2,167.669 1,219.929 0.436
+    3   469 1,949.887   2,199.097 249.210 2,199.097 1,259.294 0.534
+
+          mean    std
+rmse 2,155.477 50.825
+mae  1,278.960 70.939
+r2       0.495  0.052
+
+rmse: train-validation gap mean = +238.177
+
+Nested cross-validation (the tuning procedure, estimated honestly) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2  inner_best  model__max_depth  model__min_samples_leaf  model__max_features
+    1   435 1,288.562   2,090.361 801.799 2,090.361 1,300.097 0.520   1,920.621                17                       16                1.000
+    2   478 1,518.849   2,309.112 790.263 2,309.112 1,296.982 0.360   1,895.267                11                       31                0.500
+    3   469 1,685.577   2,349.910 664.333 2,349.910 1,210.081 0.468   2,079.732                10                       51                0.500
+
+          mean     std
+rmse 2,249.794 139.572
+mae  1,269.053  51.095
+r2       0.450   0.082
+
+rmse: train-validation gap mean = +752.132
+
+Tuning on the whole development set (50 Optuna trials, metric: rmse, lower is better)
+Best hyperparameters: {'model__max_depth': 13, 'model__min_samples_leaf': 1, 'model__max_features': 'sqrt'}
+Best mean CV score:   2,158.334  (used for selection)
+
+Top 5 trials:
+ trial  mean rmse  model__max_depth model__max_features  model__min_samples_leaf     std
+    40  2,158.334                13                sqrt                        1 242.895
+    39  2,158.334                13                sqrt                        1 242.895
+    42  2,163.211                12                sqrt                        1 218.820
+    41  2,163.211                12                sqrt                        1 218.820
+    31  2,167.288                10                sqrt                        2 209.054
+
+Optimism check (nested CV):
+  tuning score inside the outer folds (inner_best) mean = 1,965.207
+  honest score on the outer folds (validation)     mean = 2,249.794
+  signed optimism = +284.588 (positive when inner scores look better)
+
+Chosen hyperparameters (final model):
+  max_depth            13
+  min_samples_leaf     1
+  max_features         sqrt
+
+The model (rmse 2,249.794) does not beat the rule spend_365d / 4 (2,155.477) and beats the mean-spend baseline (3,068.592).
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)                               
+(-0.001, 250.0]    257   975.9 1,267.9    975.9
+(250.0, 1000.0]    414   703.2   950.5    668.9
+(1000.0, 3000.0]   414   722.7   959.6     12.7
+(3000.0, inf]      297 3,070.4 4,446.0 -2,040.9
+
+Final model: random_forest refit on all 3560 returners with a known spend.
+
+Scoreboard for rmse (lower is better), same data, spend recovery and history
+            run             model  tuned  log_target  spend_log_cap feature_selection      rmse     std       mae    r2   untuned     floor      rule
+20261215_135517 linear_regression  False       False          False               off 2,127.466 109.586 1,249.392 0.507 2,127.466 3,068.592 2,155.477
+20261215_135946             ridge   True       False          False               off 2,131.729  63.972 1,242.855 0.505 2,126.540 3,068.592 2,155.477
+20261215_140610     random_forest   True       False          False               off 2,249.794 139.572 1,269.053 0.450 2,388.509 3,068.592 2,155.477

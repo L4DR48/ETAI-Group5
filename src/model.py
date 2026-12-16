@@ -50,7 +50,8 @@ class VoteSelector(SelectorMixin, BaseEstimator):
         elif self.task == "regression":        # same three kinds of voter, for a numeric target
             forest = RandomForestRegressor(n_estimators=200, min_samples_leaf=20, random_state=self.random_state, n_jobs=-1).fit(X, y)
             booster = GradientBoostingRegressor(random_state=self.random_state).fit(X, y)
-            lasso = Lasso(alpha=self.lasso_alpha).fit(X, y)
+            # max_iter: spend is in EUR (a large scale), so the default 1000 steps stop before it converges
+            lasso = Lasso(alpha=self.lasso_alpha, max_iter=20000).fit(X, y)
         else:
             raise ValueError(f"Unknown task: {self.task}. Options: classification, regression")
         # np.ravel: LogisticRegression gives coef_ as 1 row, Lasso as a flat array

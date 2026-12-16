@@ -1,0 +1,113 @@
+Run: 20261215_142303  (regression)
+Data: data/train.csv  returners with a known spend  target=spend_next_90d (EUR)
+Model: hist_gradient_boosting  params={'random_state': 42}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+log1p on: ['days_since_previous_purchase', 'prior_purchase_count', 'prior_mean_gap_days', 'prior_std_gap_days', 'purchase_count_30d', 'purchase_count_90d', 'purchase_count_180d', 'purchase_count_365d', 'gap_ratio']
+Capping: off
+Engineered features: ['gap_ratio', 'tax_rate', 'island_missing', 'past_repeat_rate']
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=False
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: off
+Tuning: Optuna, 50 trials per study, 3 inner folds, nested CV, random_state=42
+============================================================
+
+Spend recovery uses only each fold's training purchases. Inner scoring uses the outer training labels.
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,539 returners (mean spend 1,771 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Configured hyperparameters: {'random_state': 42}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows   train  validation       gap      rmse       mae     r2
+    1   435 640.788   2,207.491 1,566.703 2,207.491 1,373.266  0.465
+    2   478 682.309   2,947.389 2,265.081 2,947.389 1,680.013 -0.042
+    3   469 756.963   2,085.611 1,328.648 2,085.611 1,163.254  0.581
+
+          mean     std
+rmse 2,413.497 466.363
+mae  1,405.511 259.884
+r2       0.335   0.331
+
+rmse: train-validation gap mean = +1,720.144
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.592
+
+Second floor: the rule spend_365d / 4 (no model) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,878.074   2,099.666 221.592 2,099.666 1,357.657 0.516
+    2   478 1,923.941   2,167.669 243.728 2,167.669 1,219.929 0.436
+    3   469 1,949.887   2,199.097 249.210 2,199.097 1,259.294 0.534
+
+          mean    std
+rmse 2,155.477 50.825
+mae  1,278.960 70.939
+r2       0.495  0.052
+
+rmse: train-validation gap mean = +238.177
+
+Nested cross-validation (the tuning procedure, estimated honestly) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2  inner_best  model__max_iter  model__learning_rate  model__max_leaf_nodes  model__min_samples_leaf  model__l2_regularization
+    1   435 1,475.599   2,295.573 819.974 2,295.573 1,375.568 0.421   1,917.500              269                 0.193                      2                       25                     6.839
+    2   478 1,624.202   2,178.860 554.658 2,178.860 1,257.759 0.430   1,873.232              362                 0.060                      2                       68                     0.020
+    3   469 1,722.324   2,301.961 579.637 2,301.961 1,236.239 0.490   2,017.640              415                 0.035                      2                       85                     0.000
+
+          mean    std
+rmse 2,258.798 69.302
+mae  1,289.855 75.005
+r2       0.447  0.037
+
+rmse: train-validation gap mean = +651.423
+
+Tuning on the whole development set (50 Optuna trials, metric: rmse, lower is better)
+Best hyperparameters: {'model__max_iter': 358, 'model__learning_rate': 0.03918633636381025, 'model__max_leaf_nodes': 2, 'model__min_samples_leaf': 66, 'model__l2_regularization': 0.007537356348640096}
+Best mean CV score:   2,150.981  (used for selection)
+
+Top 5 trials:
+ trial  mean rmse  model__l2_regularization  model__learning_rate  model__max_iter  model__max_leaf_nodes  model__min_samples_leaf     std
+    49  2,150.981                     0.008                 0.039              358                      2                       66 116.991
+    44  2,153.785                     0.007                 0.047              423                      2                       68 132.494
+    19  2,155.666                     0.158                 0.026              487                      2                       76 116.691
+    17  2,156.204                     0.002                 0.032              492                      2                      119 122.077
+    39  2,156.584                     0.000                 0.027              498                      2                      103 122.283
+
+Optimism check (nested CV):
+  tuning score inside the outer folds (inner_best) mean = 1,936.124
+  honest score on the outer folds (validation)     mean = 2,258.798
+  signed optimism = +322.674 (positive when inner scores look better)
+
+Chosen hyperparameters (final model):
+  max_iter             358
+  learning_rate        0.03919
+  max_leaf_nodes       2
+  min_samples_leaf     66
+  l2_regularization    0.007537
+
+The model (rmse 2,258.798) does not beat the rule spend_365d / 4 (2,155.477) and beats the mean-spend baseline (3,068.592).
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)                               
+(-0.001, 250.0]    257   988.5 1,300.9    987.6
+(250.0, 1000.0]    414   721.7 1,013.2    665.6
+(1000.0, 3000.0]   414   768.5 1,030.5     14.7
+(3000.0, inf]      297 3,058.7 4,399.0 -2,116.1
+
+Final model: hist_gradient_boosting refit on all 3560 returners with a known spend.
+
+Scoreboard for rmse (lower is better), same data, spend recovery and history
+            run                  model  tuned  log_target  spend_log_cap feature_selection      rmse     std       mae    r2   untuned     floor      rule
+20261215_135517      linear_regression  False       False          False               off 2,127.466 109.586 1,249.392 0.507 2,127.466 3,068.592 2,155.477
+20261215_135946                  ridge   True       False          False               off 2,131.729  63.972 1,242.855 0.505 2,126.540 3,068.592 2,155.477
+20261215_140610          random_forest   True       False          False               off 2,249.794 139.572 1,269.053 0.450 2,388.509 3,068.592 2,155.477
+20261215_142303 hist_gradient_boosting   True       False          False               off 2,258.798  69.302 1,289.855 0.447 2,413.497 3,068.592 2,155.477

@@ -1,0 +1,125 @@
+Run: 20261215_234409  (regression)
+Data: data/train.csv  returners with a known spend  target=spend_next_90d (EUR)
+Model: ridge  params={'alpha': 1.0}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+log1p on: ['days_since_previous_purchase', 'prior_purchase_count', 'prior_mean_gap_days', 'prior_std_gap_days', 'purchase_count_30d', 'purchase_count_90d', 'purchase_count_180d', 'purchase_count_365d', 'gap_ratio']
+Capping: off
+Engineered features: ['gap_ratio', 'tax_rate', 'island_missing', 'past_repeat_rate']
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=False
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: vote, configured min_votes=2
+Tuning: Optuna, 50 trials per study, 3 inner folds, nested CV, random_state=42
+============================================================
+
+Spend recovery uses only each fold's training purchases. Inner scoring uses the outer training labels.
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,539 returners (mean spend 1,771 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Configured hyperparameters: {'alpha': 1.0}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,738.316   2,037.657 299.341 2,037.657 1,264.849 0.544
+    2   478 1,838.199   2,176.685 338.485 2,176.685 1,212.744 0.432
+    3   469 1,849.865   2,173.537 323.672 2,173.537 1,215.556 0.545
+
+          mean    std
+rmse 2,129.293 79.374
+mae  1,231.050 29.305
+r2       0.507  0.065
+
+rmse: train-validation gap mean = +320.499
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.592
+
+Second floor: the rule spend_365d / 4 (no model) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,878.074   2,099.666 221.592 2,099.666 1,357.657 0.516
+    2   478 1,923.941   2,167.669 243.728 2,167.669 1,219.929 0.436
+    3   469 1,949.887   2,199.097 249.210 2,199.097 1,259.294 0.534
+
+          mean    std
+rmse 2,155.477 50.825
+mae  1,278.960 70.939
+r2       0.495  0.052
+
+rmse: train-validation gap mean = +238.177
+
+Nested cross-validation (the tuning procedure, estimated honestly) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2  inner_best  model__alpha
+    1   435 1,741.406   2,079.376 337.969 2,079.376 1,273.080 0.525   2,017.326        67.119
+    2   478 1,838.199   2,176.774 338.575 2,176.774 1,212.938 0.432   1,932.901         0.010
+    3   469 1,849.861   2,174.215 324.354 2,174.215 1,215.845 0.545   2,051.011         0.010
+
+          mean    std
+rmse 2,143.455 55.509
+mae  1,233.954 33.915
+r2       0.501  0.061
+
+rmse: train-validation gap mean = +333.633
+
+Tuning on the whole development set (50 Optuna trials, metric: rmse, lower is better)
+Best hyperparameters: {'model__alpha': 3.2393424767539374}
+Best mean CV score:   2,129.283  (used for selection)
+
+Top 5 trials:
+ trial  mean rmse  model__alpha    std
+    17  2,129.283         3.239 77.942
+    45  2,129.283         3.367 77.861
+    42  2,129.284         3.051 78.061
+    15  2,129.284         3.813 77.580
+    41  2,129.284         3.862 77.549
+
+Optimism check (nested CV):
+  tuning score inside the outer folds (inner_best) mean = 2,000.413
+  honest score on the outer folds (validation)     mean = 2,143.455
+  signed optimism = +143.042 (positive when inner scores look better)
+
+Chosen hyperparameters (final model):
+  alpha                3.239
+
+The model (rmse 2,143.455) beats the rule spend_365d / 4 (2,155.477) and beats the mean-spend baseline (3,068.592).
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)                               
+(-0.001, 250.0]    257   778.8 1,222.6    728.6
+(250.0, 1000.0]    414   640.3   933.1    437.9
+(1000.0, 3000.0]   414   918.3 1,367.9   -104.1
+(3000.0, inf]      297 2,890.3 4,038.3 -2,025.5
+
+Final model: ridge refit on all 3560 returners with a known spend.
+Features kept: 7 of 46: numeric__customer_tenure_days, numeric__prior_total_spend, numeric__prior_mean_purchase_value, numeric__prior_std_purchase_value, numeric__prior_max_purchase_value, numeric__spend_90d, numeric__spend_365d
+
+Scoreboard for rmse (lower is better), same data, spend recovery and history
+            run                  model  tuned  log_target  spend_log_cap feature_selection      rmse       std       mae     r2   untuned     floor      rule
+20261215_230710                  ridge   True       False          False               off 2,127.260    72.283 1,242.394  0.507 2,126.650 3,068.592 2,155.477
+20261215_135517      linear_regression  False       False          False               off 2,127.466   109.586 1,249.392  0.507 2,127.466 3,068.592 2,155.477
+20261215_230940      linear_regression  False       False          False               off 2,127.575   110.481 1,249.486  0.507 2,127.575 3,068.592 2,155.477
+20261215_231027      linear_regression  False       False          False               off 2,127.575   110.481 1,249.486  0.507 2,127.575 3,068.592 2,155.477
+20261215_222815                xgboost   True       False          False               off 2,130.608   120.595 1,258.566  0.509 2,436.967 3,068.592 2,155.477
+20261215_135946                  ridge   True       False          False               off 2,131.729    63.972 1,242.855  0.505 2,126.540 3,068.592 2,155.477
+20261215_234409                  ridge   True       False          False  vote min_votes 2 2,143.455    55.509 1,233.954  0.501 2,129.293 3,068.592 2,155.477
+20261215_231114                xgboost   True       False          False               off 2,220.666    82.942 1,308.379  0.466 2,390.588 3,068.592 2,155.477
+20261215_225652                xgboost   True       False           True               off 2,237.049    61.548 1,291.859  0.457 2,395.997 3,068.592 2,155.477
+20261215_140610          random_forest   True       False          False               off 2,249.794   139.572 1,269.053  0.450 2,388.509 3,068.592 2,155.477
+20261215_142303 hist_gradient_boosting   True       False          False               off 2,258.798    69.302 1,289.855  0.447 2,413.497 3,068.592 2,155.477
+20261215_224941                xgboost   True        True           True               off 2,525.548    91.237 1,301.831  0.303 2,538.155 3,068.592 2,155.477
+20261215_230150                xgboost   True        True          False               off 2,573.625   124.571 1,329.067  0.275 2,521.455 3,068.592 2,155.477
+20261215_223848                  ridge   True       False           True               off 2,624.562   136.205 1,469.275  0.252 2,648.661 3,068.592 2,155.477
+20261215_224532      linear_regression  False       False           True               off 2,707.573   167.407 1,500.662  0.203 2,707.573 3,068.592 2,155.477
+20261215_223625                  ridge   True        True           True               off 2,822.953   100.317 1,411.663  0.137 2,896.495 3,068.592 2,155.477
+20261215_224834      linear_regression  False        True          False               off 2,960.913   913.560 1,412.356  0.027 2,960.913 3,068.592 2,155.477
+20261215_224323      linear_regression  False        True           True               off 3,042.652   142.096 1,529.948 -0.002 3,042.652 3,068.592 2,155.477
+20261215_224116                  ridge   True        True          False               off 3,979.840 2,411.470 1,531.972 -0.985 2,958.081 3,068.592 2,155.477
