@@ -331,8 +331,6 @@ client:                                             # the client interface (stre
   # predicts log1p(spend)) and "metrics" ({"MAE": ..., "RMSE": ...} from validation, shown in the app).
   # Until it exists, the app shows the spend as "Not yet" and no segments.
   regression_model_path: "models/regression.joblib"
-  # Two test.csv purchases for the "Try an example" buttons: high and low repeat probability
-  examples: {high: 10003117, low: 10006154}
   # Spend that separates high from low in the segments: "median" (median spend of the customers who came
   # back in train, after cleaning) or a number in EUR
   spend_cut: "median"

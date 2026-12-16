@@ -488,6 +488,63 @@ def category_levels(history):
             for col in CATEGORICALS}
 
 
+# --- Customers page: clientes.csv next to the purchases --------------------------------------------
+
+NOT_IN_CUSTOMERS = "Not in clientes.csv"
+
+
+def place_code(value):
+    """The short code of an anonymised place: "Country CT11: Land of ..." -> "CT11", missing -> "Not recorded"."""
+    if pd.isna(value):
+        return NOT_RECORDED
+    match = re.search(r"\b[A-Z]+\d+\b", str(value))
+    return match.group() if match else str(value)
+
+
+def customer_profiles(customers):
+    """One row per customer of clientes.csv, with the columns that can be grouped: country, commercial region
+    and island (short codes) and the year they became a customer. The others are addresses or empty."""
+    return pd.DataFrame({"customer_id": customers["customer_id"],
+                         "country": customers["country_or_region"].map(place_code, na_action=None),
+                         "region": customers["commercial_region"].map(place_code, na_action=None),
+                         "island": customers["island"].map(place_code, na_action=None),
+                         "since": customers["customer_since_year"]})
+
+
+def add_profiles(purchases, profiles):
+    """The purchases with their customer's profile. No purchase is lost: a customer who is not in
+    clientes.csv goes to a group of their own."""
+    out = purchases.merge(profiles, on="customer_id", how="left", validate="many_to_one", indicator=True)
+    out["since"] = out["since"].map(lambda year: NOT_RECORDED if pd.isna(year) else f"{year:.0f}")
+    out.loc[out.pop("_merge").eq("left_only"), ["country", "region", "island", "since"]] = NOT_IN_CUSTOMERS
+    return out
+
+
+def purchase_outcomes(history):
+    """What happened in the 90 days after each train.csv purchase: returned (0/1) and, for the customers who
+    returned, the spend (after cleaning, with the recovered targets: spend_targets)."""
+    raw = prepare_raw(history)                             # without the empty rows
+    return pd.DataFrame({"ID": raw["ID"], "customer_id": raw["customer_id"], "returned": raw[TARGET],
+                         "spend": raw["ID"].map(spend_targets(history))})
+
+
+def group_outcomes(purchases, column):
+    """Per group of `column`: how many purchases and customers, the repeat rate, and the mean spend of the
+    returners with a known spend (spend_known of them). Largest group first."""
+    return (purchases.groupby(column)
+            .agg(purchases=("ID", "size"), customers=("customer_id", "nunique"), repeat_rate=("returned", "mean"),
+                 spend_known=("spend", "count"), mean_spend=("spend", "mean"))
+            .sort_values("purchases", ascending=False, kind="stable"))
+
+
+def at_risk_customers(predictions):
+    """One row per customer whose latest purchase is in the "At risk" segment, highest spend first. As in the
+    campaign planner, the latest purchase of a day is the one with the highest ID."""
+    latest = (predictions.assign(_date=pd.to_datetime(predictions["purchase_date"])).sort_values(["_date", "ID"])
+              .drop_duplicates("customer_id", keep="last").drop(columns="_date"))
+    return latest[latest["segment"].eq(SEGMENTS[(False, True)])].sort_values("spend", ascending=False)
+
+
 # --- Explanations (src/explain.py, by Duarte) ---------------------------------------------------
 
 def explain_purchase(row, artifacts, model="repeat", edits=None):
