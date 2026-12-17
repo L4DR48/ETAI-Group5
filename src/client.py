@@ -50,13 +50,14 @@ CATEGORY_NAMES = {"payment_type": "Payment", "transport_method": "Delivery", "sa
 NOT_RECORDED = "Not recorded"
 
 # The four segments: (probability high?, spend high?) -> segment, and what to do with each
-SEGMENTS = {(True, True): "Key account: retain", (False, True): "At risk: send incentive",
-            (True, False): "Loyal, low value: upsell", (False, False): "Low priority"}
+KEY_ACCOUNT, AT_RISK = "Key account: retain", "At risk: send incentive"
+LOW_VALUE, LOW_PRIORITY = "Likely to return, low value: upsell", "Low priority"
+SEGMENTS = {(True, True): KEY_ACCOUNT, (False, True): AT_RISK, (True, False): LOW_VALUE, (False, False): LOW_PRIORITY}
 ACTIONS = {
-    "Key account: retain": "Likely to come back and to spend a lot: keep the relationship close.",
-    "At risk: send incentive": "Would spend a lot but is unlikely to come back: a targeted offer is worth it.",
-    "Loyal, low value: upsell": "Likely to come back but spends little: suggest more or bigger purchases.",
-    "Low priority": "Unlikely to come back and to spend much: no special action.",
+    KEY_ACCOUNT: "Likely to come back and to spend a lot: keep the relationship close.",
+    AT_RISK: "Would spend a lot but is unlikely to come back: a targeted offer is worth it.",
+    LOW_VALUE: "Likely to come back but spends little: suggest more or bigger purchases.",
+    LOW_PRIORITY: "Unlikely to come back and to spend much: no special action.",
 }
 
 
@@ -554,7 +555,7 @@ def at_risk_customers(predictions):
     campaign planner, the latest purchase of a day is the one with the highest ID."""
     latest = (predictions.assign(_date=pd.to_datetime(predictions["purchase_date"])).sort_values(["_date", "ID"])
               .drop_duplicates("customer_id", keep="last").drop(columns="_date"))
-    return latest[latest["segment"].eq(SEGMENTS[(False, True)])].sort_values("spend", ascending=False)
+    return latest[latest["segment"].eq(AT_RISK)].sort_values("spend", ascending=False)
 
 
 # --- Explanations (src/explain.py, by Duarte) ---------------------------------------------------

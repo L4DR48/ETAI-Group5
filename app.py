@@ -19,7 +19,8 @@ import streamlit as st
 import yaml
 
 from src.artifacts import FILES, MANIFEST, OOF, best_dir
-from src.client import (ACTIONS, EDITABLE_HISTORY, HISTORY_COLUMNS, NOT_IN_CUSTOMERS, NOT_RECORDED, add_profiles, at_risk_customers,
+from src.client import (ACTIONS, AT_RISK, EDITABLE_HISTORY, HISTORY_COLUMNS, KEY_ACCOUNT, LOW_PRIORITY, LOW_VALUE,
+                        NOT_IN_CUSTOMERS, NOT_RECORDED, add_profiles, at_risk_customers,
                         calibration_table, campaign, campaign_list, category_levels, category_name, check_history,
                         compare_to_train, customer_profiles, customer_purchases, explain_purchase, group_outcomes,
                         history_values, load_artifacts, predict_batch, predict_one, purchase_outcomes,
@@ -33,11 +34,10 @@ PRIMARY, RETURN, RISK, GREY, LIGHT, INK = "#0F766E", "#2E7D32", "#D97706", "#6B7
 SAME_CUSTOMER = "#0B4F4A"                        # segment map: darker than PRIMARY, the colour of the other dots
 TOO_FEW = "#C5CFD0"                              # bars with too few purchases (Customers page)
 DECISIONS = {"Will return": "green", "Won't return": "orange"}
-SEGMENT_COLORS = {"Key account: retain": "green", "Loyal, low value: upsell": "green",
-                  "At risk: send incentive": "orange", "Low priority": "gray"}
+SEGMENT_COLORS = {KEY_ACCOUNT: "green", LOW_VALUE: "green", AT_RISK: "orange", LOW_PRIORITY: "gray"}
 # The same groups in the stacked bars, where the two green segments need different shades
-STACK_COLORS = {"Key account: retain": RETURN, "Loyal, low value: upsell": "#74B87A", "At risk: send incentive": RISK,
-                "Low priority": "#9AA5AB", "Will return": RETURN, "Won't return": RISK}
+STACK_COLORS = {KEY_ACCOUNT: RETURN, LOW_VALUE: "#74B87A", AT_RISK: RISK, LOW_PRIORITY: "#9AA5AB",
+                "Will return": RETURN, "Won't return": RISK}
 
 FORM_CATEGORICALS = ["payment_type", "transport_method"]                 # in the form; the rest under "More details"
 MORE_CATEGORICALS = [col for col in CATEGORICALS if col not in FORM_CATEGORICALS]
@@ -938,7 +938,7 @@ def prediction_charts(predicted, column):
 def at_risk_list(predicted, column):
     """The customers to contact, for one group of the charts above or for all of them."""
     risky = at_risk_customers(predicted)
-    st.markdown(f"**Customers at risk** :gray[· {ACTIONS['At risk: send incentive']}]")
+    st.markdown(f"**Customers at risk** :gray[· {ACTIONS[AT_RISK]}]")
     if risky.empty:
         st.caption("No customer at risk in this selection.")
         return
