@@ -142,24 +142,25 @@ def _valid_count(values):
     return np.isfinite(values) & values.ge(0) & values.eq(values.round())
 
 
+def _purchases_by_customer(history):
+    """Keep dated transactions, including those with an unusable amount."""
+    reference = history[["customer_id", "purchase_date", "Total a Pagar"]].copy()
+    reference["purchase_date"] = pd.to_datetime(reference["purchase_date"], errors="coerce")
+    reference["Total a Pagar"] = pd.to_numeric(reference["Total a Pagar"], errors="coerce")
+    reference = reference.dropna(subset=["customer_id", "purchase_date"])
+    return reference.groupby("customer_id")
+
+
 def _prepare_history(history):
     if "ID" in history and (
         history["ID"].isna().any() or not history["ID"].is_unique
     ):
         raise ValueError("history must have non-missing, unique transaction IDs.")
-    reference = history[
-        ["customer_id", "purchase_date", "Total a Pagar"]
-    ].copy()
-    reference["purchase_date"] = pd.to_datetime(
-        reference["purchase_date"], errors="coerce"
-    )
-    reference["Total a Pagar"] = _numeric(reference, "Total a Pagar")
-    reference = reference.dropna(subset=["customer_id", "purchase_date"])
     prepared = {}
-    for customer, group in reference.groupby("customer_id"):
+    for customer, group in _purchases_by_customer(history):
         group = group.sort_values("purchase_date")
         dates = group["purchase_date"].to_numpy(dtype="datetime64[ns]")
-        amounts = group["Total a Pagar"].to_numpy(dtype=float)
+        amounts = group["Total a Pagar"].to_numpy(dtype=float, na_value=np.nan)
         usable = np.isfinite(amounts) & (amounts >= 0)
         prepared[customer] = (
             dates,
@@ -226,44 +227,85 @@ def _consistent_candidate(candidates, info, historical_total, tolerance):
     )
     return verified.where(valid)
 
-# Set flagged maxima to missing and retain a recovery audit for later.
-#
-# Only the flagged ``prior_max_purchase_value`` cells are changed in the
-# returned copy. Verified replacement values are recorded, never applied.
-#
-# Recovery classifications assume historical counts/totals are reliable and
-# purchase amounts are non-negative. Use only strictly earlier training
-# transactions as the reference. During validation, pass that fold's training
-# rows as ``history``; never pass other validation/test rows.
+
+_MAXIMUM_AUDIT_COLUMNS = [
+    "ID", "customer_id", "purchase_date", "original_maximum",
+    "prior_purchase_count", "prior_transactions_found", "count_difference",
+    "prior_total_spend", "observed_prior_spend", "spend_difference",
+    "observed_maximum", "verified_maximum", "recovery_status", "reason",
+]
+
+
+def _maximum_recovery(record, all_usable, tolerance):
+    """Return the status and the first reason that applies, in audit order."""
+    count = record["prior_purchase_count"]
+    total = record["prior_total_spend"]
+    missing_count = record["count_difference"]
+    missing_spend = record["spend_difference"]
+    valid = (
+        pd.notna(count) and np.isfinite(count) and count > 0 and count == int(count)
+        and pd.notna(total) and np.isfinite(total) and total >= 0
+    )
+    if not valid:
+        return "unresolved", "Historical count or total is missing/invalid."
+    if not all_usable:
+        return "unresolved", "An earlier dated row has an unusable purchase amount."
+    if missing_count < 0:
+        return "unresolved", "Found more earlier rows than the reported count."
+    if missing_spend < -tolerance:
+        return "unresolved", "Observed spend exceeds the reported historical total."
+    if record["prior_transactions_found"] == 0:
+        return "unresolved", "No usable earlier training transactions are available."
+    if missing_count == 0 and abs(missing_spend) <= tolerance:
+        return "complete_history", "Earlier transaction count and total spend both match."
+    if missing_count > 0 and missing_spend <= record["observed_maximum"] + tolerance:
+        return ("incomplete_but_max_verified",
+                "Unobserved spend cannot exceed the largest observed purchase.")
+    return "unresolved", "Available history and totals do not establish the maximum."
+
+
+def _maximum_audit_row(row, histories, tolerance):
+    """Check only the customer's purchases strictly before the flagged row."""
+    record = dict.fromkeys(_MAXIMUM_AUDIT_COLUMNS, np.nan)
+    record.update(
+        ID=row.ID, customer_id=row.customer_id, purchase_date=row.purchase_date,
+        original_maximum=row.prior_max_purchase_value,
+        prior_purchase_count=row.prior_purchase_count, prior_total_spend=row.prior_total_spend,
+    )
+    if pd.isna(row.customer_id) or pd.isna(row.purchase_date):
+        record.update(recovery_status="unresolved", reason="Missing customer ID or purchase date.")
+        return record
+
+    history = histories.get(row.customer_id)
+    if history is None:
+        amounts = pd.Series(dtype=float)
+    else:
+        amounts = history.loc[history["purchase_date"] < row.purchase_date, "Total a Pagar"]
+    usable = (np.isfinite(amounts) & amounts.ge(0)).fillna(False)
+    observed = amounts.loc[usable]
+    spend = float(observed.sum())
+    record.update(
+        prior_transactions_found=len(amounts),
+        count_difference=row.prior_purchase_count - len(amounts),
+        observed_prior_spend=spend,
+        spend_difference=row.prior_total_spend - spend,
+        observed_maximum=float(observed.max()),
+    )
+    status, reason = _maximum_recovery(record, usable.all(), tolerance)
+    record.update(recovery_status=status, reason=reason)
+    if status != "unresolved":
+        record["verified_maximum"] = record["observed_maximum"]
+    return record
 
 
 def mark_prior_maximum_missing(data, history, flagged_ids, tolerance=0.01):
-    """Return (data_with_flagged_maxima_missing, recovery_audit).
+    """Return a copy with flagged maxima set to NaN and a recovery audit.
 
-    Parameters
-    ----------
-    data : pandas.DataFrame
-        Rows whose flagged maxima should become NaN. Input is not modified.
-    history : pandas.DataFrame
-        Reference training purchases with customer_id, purchase_date and
-        Total a Pagar. Input is not modified.
-    flagged_ids : iterable
-        Transaction IDs already identified by flag_prior_maximum.
-    tolerance : float
-        Absolute monetary tolerance in EUR, configurable by the caller.
-
-    Recovery statuses
-    -----------------
-    complete_history
-        Found count and spend match the provided history.
-    incomplete_but_max_verified
-        Some purchases are unavailable, but their combined spend cannot
-        exceed the largest observed earlier purchase.
-    unresolved
-        These checks cannot establish the true maximum.
-
-    The audit's verified_maximum is for later use. All flagged cells are
-    NaN in the returned data, including those with a verified replacement.
+    Use only training rows available to this fold as history. Given reliable
+    prior counts, totals and non-negative purchase amounts, the maximum can
+    be verified from complete history or when the missing spend cannot exceed
+    the observed maximum. The tolerance is in EUR. Only the audit contains
+    verified replacements, which rebuild_max applies in a separate step.
     """
     if not np.isfinite(tolerance) or tolerance < 0:
         raise ValueError("tolerance must be finite and non-negative.")
@@ -287,110 +329,11 @@ def mark_prior_maximum_missing(data, history, flagged_ids, tolerance=0.01):
     for column in ["prior_purchase_count", "prior_total_spend"]:
         selected[column] = pd.to_numeric(selected[column], errors="coerce")
 
-    reference = history[
-        ["customer_id", "purchase_date", "Total a Pagar"]
-    ].copy()
-    reference["purchase_date"] = pd.to_datetime(
-        reference["purchase_date"], errors="coerce"
-    )
-    reference["Total a Pagar"] = pd.to_numeric(
-        reference["Total a Pagar"], errors="coerce"
-    )
-    reference = reference.dropna(subset=["customer_id", "purchase_date"])
-    histories = {
-        customer: group for customer, group in reference.groupby("customer_id")
-    }
-    empty_history = reference.iloc[:0]
-
-    audit_columns = [
-        "ID", "customer_id", "purchase_date", "original_maximum",
-        "prior_purchase_count", "prior_transactions_found", "count_difference",
-        "prior_total_spend", "observed_prior_spend", "spend_difference",
-        "observed_maximum", "verified_maximum", "recovery_status", "reason",
-    ]
-    records = []
-    for row in selected.itertuples(index=False):
-        record = {
-            "ID": row.ID,
-            "customer_id": row.customer_id,
-            "purchase_date": row.purchase_date,
-            "original_maximum": row.prior_max_purchase_value,
-            "prior_purchase_count": row.prior_purchase_count,
-            "prior_transactions_found": np.nan,
-            "count_difference": np.nan,
-            "prior_total_spend": row.prior_total_spend,
-            "observed_prior_spend": np.nan,
-            "spend_difference": np.nan,
-            "observed_maximum": np.nan,
-            "verified_maximum": np.nan,
-            "recovery_status": "unresolved",
-            "reason": "Missing customer ID or purchase date.",
-        }
-        if pd.isna(row.customer_id) or pd.isna(row.purchase_date):
-            records.append(record)
-            continue
-
-        customer_history = histories.get(row.customer_id, empty_history)
-        previous = customer_history.loc[
-            customer_history["purchase_date"] < row.purchase_date
-        ]
-        amounts = previous["Total a Pagar"]
-        usable = (np.isfinite(amounts) & amounts.ge(0)).fillna(False)
-        observed_spend = float(amounts.loc[usable].sum())
-        observed_maximum = float(amounts.loc[usable].max())
-        found = len(previous)
-        count_difference = row.prior_purchase_count - found
-        spend_difference = row.prior_total_spend - observed_spend
-        record.update({
-            "prior_transactions_found": found,
-            "count_difference": count_difference,
-            "observed_prior_spend": observed_spend,
-            "spend_difference": spend_difference,
-            "observed_maximum": observed_maximum,
-        })
-
-        valid_summaries = (
-            pd.notna(row.prior_purchase_count)
-            and np.isfinite(row.prior_purchase_count)
-            and row.prior_purchase_count > 0
-            and row.prior_purchase_count == int(row.prior_purchase_count)
-            and pd.notna(row.prior_total_spend)
-            and np.isfinite(row.prior_total_spend)
-            and row.prior_total_spend >= 0
-        )
-        if not valid_summaries:
-            record["reason"] = "Historical count or total is missing/invalid."
-        elif not usable.all():
-            record["reason"] = "An earlier dated row has an unusable purchase amount."
-        elif count_difference < 0:
-            record["reason"] = "Found more earlier rows than the reported count."
-        elif spend_difference < -tolerance:
-            record["reason"] = "Observed spend exceeds the reported historical total."
-        elif found == 0:
-            record["reason"] = "No usable earlier training transactions are available."
-        elif count_difference == 0 and abs(spend_difference) <= tolerance:
-            record.update({
-                "verified_maximum": observed_maximum,
-                "recovery_status": "complete_history",
-                "reason": "Earlier transaction count and total spend both match.",
-            })
-        elif (
-            count_difference > 0
-            and spend_difference <= observed_maximum + tolerance
-        ):
-            record.update({
-                "verified_maximum": observed_maximum,
-                "recovery_status": "incomplete_but_max_verified",
-                "reason": "Unobserved spend cannot exceed the largest observed purchase.",
-            })
-        else:
-            record["reason"] = "Available history and totals do not establish the maximum."
-        records.append(record)
-
-    # Defer reconstruction: even recoverable flagged values become missing.
+    histories = {customer: group for customer, group in _purchases_by_customer(history)}
+    records = [_maximum_audit_row(row, histories, tolerance)
+               for row in selected.itertuples(index=False)]
     result.loc[flagged_mask, "prior_max_purchase_value"] = np.nan
-    audit = pd.DataFrame(records, columns=audit_columns)
-    return result, audit
+    return result, pd.DataFrame(records, columns=_MAXIMUM_AUDIT_COLUMNS)
 
 
 def _annual_from_cumulative(base, history, lifetime_count, total, expected, sentinel):
@@ -434,31 +377,8 @@ def _annual_from_cumulative(base, history, lifetime_count, total, expected, sent
     return (total - (before + paid)).round(2).where(valid)
 
 
-def mark_rolling_spend_missing(
-    data, history, windows=(30, 90, 180, 365), tolerance=0.01, sentinel=1e9
-):
-    """Return (cleaned_copy, audit), checking the requested rolling windows.
-
-    Each integer N uses spend_Nd, purchase_count_Nd and reference purchases
-    in [purchase_date - N days, purchase_date). Supply the training history
-    available to the fold when checking validation or test purchases.
-
-    Invalid recorded amounts are set to NaN. An already missing spend_365d
-    also enters the audit when its amount can be recovered within tolerance.
-    original_spend is missing on these extra audit rows, and reason is
-    "verified_missing_annual_spend". rebuild_rolling_spend applies the
-    amounts in verified_spend. Unresolved annual blanks stay missing.
-
-    Checks include sentinels, negatives/non-finite amounts, total-spend
-    bounds, zero-count identities and reference-history comparisons. For
-    annual recovery, a shorter window such as 180 days supplies a candidate
-    when its checked amount is available and the purchase counts match.
-    A cumulative balance immediately before the window can also verify
-    annual spending. Shorter windows are checked even for 365 days alone.
-    Only requested windows are modified.
-
-    windows, tolerance and sentinel can be supplied from config.yaml.
-    """
+def _validate_spend_windows(data, windows, tolerance):
+    """Distinguish requested changes from other windows available as evidence."""
     windows = tuple(windows)
     if not windows or any(
         isinstance(days, bool) or not isinstance(days, Integral) or days <= 0
@@ -484,207 +404,262 @@ def mark_rolling_spend_missing(
         and int(match.group(1)) > 0
         and f"purchase_count_{match.group(1)}d" in data.columns
     })
+    return windows, available
 
-    result = data.copy()
-    base = data.reset_index(drop=True).copy()
-    base["purchase_date"] = pd.to_datetime(base["purchase_date"], errors="coerce")
-    total = _numeric(base, "prior_total_spend")
-    lifetime_count = _numeric(base, "prior_purchase_count")
+
+def _window_inputs(base, prepared, days):
+    """Find the counts and independent spend estimates for one window."""
+    lifetime_count = base["prior_purchase_count"]
+    total = base["prior_total_spend"]
+    expected = _numeric(base, f"purchase_count_{days}d")
+    info = _window_history(base, prepared, days)
+    info["expected_count"] = expected
+    info["count_valid"] = _valid_count(expected)
+    info["usable_history"] = (
+        info["count_valid"] & info["transactions_found"].notna()
+        & info["transactions_found"].le(expected)
+        & info["unusable_amounts"].eq(0)
+    )
+    info["complete_window_history"] = (
+        info["usable_history"] & info["transactions_found"].eq(expected)
+    )
+    info["all_history"] = (
+        info["count_valid"] & _valid_count(lifetime_count) & expected.eq(lifetime_count)
+    )
+    seeds = {
+        "complete_history": info["observed_spend"].where(info["complete_window_history"]),
+        "zero_count": pd.Series(0.0, index=base.index).where(info["count_valid"] & expected.eq(0)),
+        "all_history": total.where(info["all_history"] & total.ge(0)),
+    }
+    return info, seeds
+
+
+def _window_evidence(base, history, available, tolerance):
+    """Check each window independently before comparing windows with equal counts."""
     prepared = _prepare_history(history)
-    information, seed_values = {}, {}
-    annual_evidence = {}
-
+    total = base["prior_total_spend"]
+    information, annual_evidence = {}, {}
     for days in available:
-        expected = _numeric(base, f"purchase_count_{days}d")
-        info = _window_history(base, prepared, days)
-        info["expected_count"] = expected
-        info["count_valid"] = _valid_count(expected)
-        info["usable_history"] = (
-            info["count_valid"] & info["transactions_found"].notna()
-            & info["transactions_found"].le(expected)
-            & info["unusable_amounts"].eq(0)
-        )
-        info["complete_window_history"] = (
-            info["usable_history"] & info["transactions_found"].eq(expected)
-        )
-        all_history = (
-            info["count_valid"] & _valid_count(lifetime_count)
-            & expected.eq(lifetime_count) & total.ge(0)
-        )
-        seeds = {
-            "complete_history": info["observed_spend"].where(
-                info["complete_window_history"]
-            ),
-            "zero_count": pd.Series(0.0, index=base.index).where(
-                info["count_valid"] & expected.eq(0)
-            ),
-            "all_history": total.where(all_history),
-        }
-        seed_values[days] = _consistent_candidate(seeds, info, total, tolerance)
+        info, seeds = _window_inputs(base, prepared, days)
+        info["seed"] = _consistent_candidate(seeds, info, total, tolerance)
         information[days] = info
         if days == 365:
             annual_evidence.update(seeds)
 
-    # Equal purchase counts in nested windows mean they contain the same purchases.
-    verified_values = {}
-    for days in available:
-        info = information[days]
-        candidates = {"own_window": seed_values[days]}
-        for other in available:
+    # Equal counts in nested windows mean they cover the same purchases.
+    # Always compare the independent estimates so the order cannot affect them.
+    for days, info in information.items():
+        candidates = {"own_window": info["seed"]}
+        for other, source in information.items():
             if other == days:
                 continue
             same_count = (
-                info["count_valid"] & information[other]["count_valid"]
-                & info["expected_count"].eq(information[other]["expected_count"])
+                info["count_valid"] & source["count_valid"]
+                & info["expected_count"].eq(source["expected_count"])
             )
-            candidates[f"same_count_{other}d"] = seed_values[other].where(same_count)
+            candidates[f"same_count_{other}d"] = source["seed"].where(same_count)
 
-        verified_values[days] = _consistent_candidate(
-            candidates, info, total, tolerance
-        )
+        info["verified_spend"] = _consistent_candidate(candidates, info, total, tolerance)
         if days == 365:
-            # Keep each source so that conflicting amounts can be detected.
+            # Annual recovery must detect disagreement between any two sources.
             annual_evidence.update(candidates)
+    return information, annual_evidence
 
-    audits, empty_template = [], None
+
+def _spend_issues(base, days, information, tolerance, sentinel):
+    """Keep all reasons for rejecting a reported amount, in audit order."""
+    info = information[days]
+    original = base[f"spend_{days}d"]
+    spend = _numeric(base, f"spend_{days}d")
+    expected = info["expected_count"]
+    verified = info["verified_spend"]
+    total = base["prior_total_spend"]
+    reasons = pd.DataFrame({
+        "sentinel": spend.eq(sentinel),
+        "negative": spend.lt(0),
+        "non_numeric": original.notna() & spend.isna(),
+        "non_finite": spend.notna() & ~np.isfinite(spend),
+        "above_historical_total": spend.gt(total + tolerance),
+        "nonzero_without_purchases": (
+            info["count_valid"] & expected.eq(0) & spend.abs().gt(tolerance)
+        ),
+        "all_history_count_but_different_spend": (
+            info["all_history"] & spend.sub(total).abs().gt(tolerance)
+        ),
+        "below_observed_spend": (
+            info["usable_history"]
+            & spend.lt(info["observed_spend"] - tolerance)
+        ),
+        "complete_history_spend_mismatch": (
+            info["complete_window_history"]
+            & spend.sub(info["observed_spend"]).abs().gt(tolerance)
+        ),
+        "different_from_verified_spend": (
+            verified.notna() & spend.sub(verified).abs().gt(tolerance)
+        ),
+    }, index=base.index)
+
+    for other, source in information.items():
+        anchor = source["verified_spend"]
+        if other < days:
+            reasons[f"below_verified_{other}d_spend"] = spend.lt(anchor - tolerance)
+        elif other > days:
+            reasons[f"above_verified_{other}d_spend"] = spend.gt(anchor + tolerance)
+
+    reasons = reasons.fillna(False)
+    invalid = original.notna() & reasons.any(axis=1)
+    return spend, reasons, invalid
+
+
+def _annual_recovery(base, history, information, annual_evidence, tolerance, sentinel):
+    """Require agreement with shorter windows and the pre-window balance."""
+    annual_evidence = annual_evidence.copy()
+    info = information[365]
+    expected = info["expected_count"]
+    lifetime_count = base["prior_purchase_count"]
+    total = base["prior_total_spend"]
+    counts_ok = info["count_valid"] & (
+        lifetime_count.isna()
+        | (_valid_count(lifetime_count) & expected.le(lifetime_count))
+    )
+    lower_bounds = [info["observed_spend"]]
+
+    for shorter, short_info in information.items():
+        if shorter >= 365:
+            continue
+        shorter_spend = short_info["checked_spend"]
+        short_count = short_info["expected_count"]
+
+        # Purchases in the part of the year outside the shorter window.
+        outer_count = expected - short_count
+        outer_found = info["transactions_found"] - short_info["transactions_found"]
+
+        counts_ok &= short_count.isna() | (
+            short_info["count_valid"] & outer_count.ge(0)
+            & (
+                short_info["transactions_found"].isna()
+                | short_info["transactions_found"].le(short_count)
+            )
+            & (outer_found.isna() | outer_found.le(outer_count))
+        )
+
+        # If there were no additional purchases, both spends must match.
+        annual_evidence[f"checked_spend_{shorter}d"] = shorter_spend.where(
+            outer_count.eq(0)
+        )
+        lower_bounds.append(shorter_spend)
+
+    balance = _annual_from_cumulative(base, history, lifetime_count, total, expected, sentinel)
+    annual_evidence["cumulative_history"] = balance
+    verified = _consistent_candidate(annual_evidence, info, total, tolerance)
+    lower_bound = pd.concat(lower_bounds, axis=1).max(axis=1)
+    verified = verified.where(
+        counts_ok & verified.ne(sentinel)
+        & (lower_bound.isna() | verified.ge(lower_bound - tolerance))
+    )
+    return verified, balance
+
+
+def _spend_audit(base, days, info, spend, reasons, tolerance):
+    """Describe the checks for one window. Complete history takes priority."""
+    column = f"spend_{days}d"
+    expected = info["expected_count"]
+    verified = info["verified_spend"]
+    audit = base[["ID", "customer_id", "purchase_date"]].copy()
+    audit["window_days"] = days
+    audit["spend_column"] = column
+    audit["original_spend"] = base[column]
+    audit["expected_count"] = expected
+    audit["transactions_found"] = info["transactions_found"]
+    audit["count_difference"] = expected - info["transactions_found"]
+    audit["observed_spend"] = info["observed_spend"]
+    audit["unusable_amounts"] = info["unusable_amounts"]
+    audit["prior_purchase_count"] = base["prior_purchase_count"]
+    audit["prior_total_spend"] = base["prior_total_spend"]
+    audit["complete_window_history"] = info["complete_window_history"]
+    audit["verified_spend"] = verified
+    audit["recovery_status"] = "unresolved"
+    audit.loc[verified.notna(), "recovery_status"] = "verified_from_row"
+    if days == 365:
+        from_balance = verified.notna() & info["balance"].notna()
+        audit.loc[from_balance, "recovery_status"] = "cumulative_history"
+    audit.loc[
+        verified.notna() & info["complete_window_history"], "recovery_status"
+    ] = "complete_history"
+    audit["sign_flip_verified"] = (
+        spend.lt(0) & spend.abs().sub(verified).abs().le(tolerance)
+    )
+
+    reason = pd.Series("", index=base.index, dtype=object)
+    for label in reasons.columns:
+        reason += np.where(reasons[label], label + "; ", "")
+    audit["reason"] = reason.str.rstrip("; ")
+    return audit
+
+
+def mark_rolling_spend_missing(
+    data, history, windows=(30, 90, 180, 365), tolerance=0.01, sentinel=1e9
+):
+    """Return (cleaned_copy, audit), checking the requested rolling windows.
+
+    Each integer N uses spend_Nd, purchase_count_Nd and reference purchases
+    in [purchase_date - N days, purchase_date). Supply the training history
+    available to the fold when checking validation or test purchases.
+
+    Invalid recorded amounts are set to NaN. An already missing spend_365d
+    also enters the audit when its amount can be recovered within tolerance.
+    original_spend is missing on these extra audit rows, and reason is
+    "verified_missing_annual_spend". rebuild_rolling_spend applies the
+    amounts in verified_spend. Unresolved annual blanks stay missing.
+
+    Shorter windows can confirm the annual spend when purchase counts
+    match. A cumulative balance immediately before the window can also
+    verify it. Only requested windows are modified.
+    """
+    windows, available = _validate_spend_windows(data, windows, tolerance)
+    result = data.copy()
+    # Use row positions internally, preserving the caller's index on the result.
+    base = data.reset_index(drop=True)
+    base["purchase_date"] = pd.to_datetime(base["purchase_date"], errors="coerce")
+    for column in ("prior_total_spend", "prior_purchase_count"):
+        base[column] = _numeric(base, column)
+    information, annual_evidence = _window_evidence(base, history, available, tolerance)
+
+    # Check shorter windows first, even if only annual spend was requested.
     check_windows = set(windows)
-    checked_shorter_spend = {}
     if 365 in windows:
         check_windows.update(days for days in available if days < 365)
 
+    audits = []
     for days in sorted(check_windows):
-        column = f"spend_{days}d"
-        original = base[column]
-        spend = _numeric(base, column)
         info = information[days]
-        expected = info["expected_count"]
-        verified = verified_values[days]
-        all_history = (
-            info["count_valid"] & _valid_count(lifetime_count)
-            & expected.eq(lifetime_count)
-        )
-
-        reasons = pd.DataFrame({
-            "sentinel": spend.eq(sentinel),
-            "negative": spend.lt(0),
-            "non_numeric": original.notna() & spend.isna(),
-            "non_finite": spend.notna() & ~np.isfinite(spend),
-            "above_historical_total": spend.gt(total + tolerance),
-            "nonzero_without_purchases": (
-                info["count_valid"] & expected.eq(0) & spend.abs().gt(tolerance)
-            ),
-            "all_history_count_but_different_spend": (
-                all_history & spend.sub(total).abs().gt(tolerance)
-            ),
-            "below_observed_spend": (
-                info["usable_history"]
-                & spend.lt(info["observed_spend"] - tolerance)
-            ),
-            "complete_history_spend_mismatch": (
-                info["complete_window_history"]
-                & spend.sub(info["observed_spend"]).abs().gt(tolerance)
-            ),
-            "different_from_verified_spend": (
-                verified.notna() & spend.sub(verified).abs().gt(tolerance)
-            ),
-        }, index=base.index)
-
-        for other in available:
-            anchor = verified_values[other]
-            if other < days:
-                reasons[f"below_verified_{other}d_spend"] = spend.lt(anchor - tolerance)
-            elif other > days:
-                reasons[f"above_verified_{other}d_spend"] = spend.gt(anchor + tolerance)
-
-        reasons = reasons.fillna(False)
-        invalid = original.notna() & reasons.any(axis=1)
-        audit_rows = invalid
-
+        spend, reasons, invalid = _spend_issues(base, days, information, tolerance, sentinel)
         if 365 in windows and days < 365:
-            checked_shorter_spend[days] = spend.where(info["count_valid"] & ~invalid)
+            info["checked_spend"] = spend.where(info["count_valid"] & ~invalid)
         if days not in windows:
             continue
 
+        column = f"spend_{days}d"
+        audit_rows = invalid
         if days == 365:
-            counts_ok = info["count_valid"] & (
-                lifetime_count.isna()
-                | (_valid_count(lifetime_count) & expected.le(lifetime_count))
+            verified, balance = _annual_recovery(
+                base, history, information, annual_evidence, tolerance, sentinel
             )
-            lower_bounds = [info["observed_spend"]]
-
-            for shorter, shorter_spend in checked_shorter_spend.items():
-                short_info = information[shorter]
-                short_count = short_info["expected_count"]
-
-                # Purchases in the part of the year outside the shorter window.
-                outer_count = expected - short_count
-                outer_found = info["transactions_found"] - short_info["transactions_found"]
-
-                counts_ok &= short_count.isna() | (
-                    short_info["count_valid"] & outer_count.ge(0)
-                    & (
-                        short_info["transactions_found"].isna()
-                        | short_info["transactions_found"].le(short_count)
-                    )
-                    & (outer_found.isna() | outer_found.le(outer_count))
-                )
-
-                # If there were no additional purchases, both spends must match.
-                annual_evidence[f"checked_spend_{shorter}d"] = shorter_spend.where(
-                    outer_count.eq(0)
-                )
-                lower_bounds.append(shorter_spend)
-
-            balance = _annual_from_cumulative(base, history, lifetime_count, total, expected, sentinel)
-            annual_evidence["cumulative_history"] = balance
-            verified = _consistent_candidate(annual_evidence, info, total, tolerance)
-            lower_bound = pd.concat(lower_bounds, axis=1).max(axis=1)
-            verified = verified.where(
-                counts_ok & verified.ne(sentinel)
-                & (lower_bound.isna() | verified.ge(lower_bound - tolerance))
-            )
-
-            recovered_blank = original.isna() & verified.notna()
+            # Keep the independent checks intact for any longer windows.
+            info = info.assign(verified_spend=verified, balance=balance)
+            recovered_blank = base[column].isna() & verified.notna()
             reasons["verified_missing_annual_spend"] = recovered_blank
             audit_rows = invalid | recovered_blank
 
-        audit = base[["ID", "customer_id", "purchase_date"]].copy()
-        audit["window_days"] = days
-        audit["spend_column"] = column
-        audit["original_spend"] = original
-        audit["expected_count"] = expected
-        audit["transactions_found"] = info["transactions_found"]
-        audit["count_difference"] = expected - info["transactions_found"]
-        audit["observed_spend"] = info["observed_spend"]
-        audit["unusable_amounts"] = info["unusable_amounts"]
-        audit["prior_purchase_count"] = lifetime_count
-        audit["prior_total_spend"] = total
-        audit["complete_window_history"] = info["complete_window_history"]
-        audit["verified_spend"] = verified
-        audit["recovery_status"] = "unresolved"
-        audit.loc[verified.notna(), "recovery_status"] = "verified_from_row"
-        if days == 365:
-            audit.loc[verified.notna() & balance.notna(), "recovery_status"] = "cumulative_history"
-        audit.loc[
-            verified.notna() & info["complete_window_history"], "recovery_status"
-        ] = "complete_history"
-        audit["sign_flip_verified"] = (
-            spend.lt(0) & spend.abs().sub(verified).abs().le(tolerance)
-        )
-
-        reason = pd.Series("", index=base.index, dtype=object)
-        for label in reasons.columns:
-            reason += np.where(reasons[label], label + "; ", "")
-        audit["reason"] = reason.str.rstrip("; ")
-
-        empty_template = audit.iloc[:0].copy()
+        audit = _spend_audit(base, days, info, spend, reasons, tolerance)
         if audit_rows.any():
             audits.append(audit.loc[audit_rows].copy())
         if invalid.any():
             result.loc[invalid.to_numpy(), column] = np.nan
 
-    combined = pd.concat(audits, ignore_index=True) if audits else empty_template
-    return result, combined
+    if not audits:
+        return result, audit.iloc[:0].copy()  # Preserve the last requested window's schema.
+    return result, pd.concat(audits, ignore_index=True)
 
 
 def future_spend(group, days=90):

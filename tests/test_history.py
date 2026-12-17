@@ -11,7 +11,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import RobustScaler
 
 from src.cleaning import SPEND, TARGET, rebuild_rolling_spend
-from src.data import mark_rolling_spend_missing, past_repeat_features
+from src.data import mark_prior_maximum_missing, mark_rolling_spend_missing, past_repeat_features
 from src.model import MultiSelectorVote
 from src.preprocessing import NEEDS_PAST_PURCHASES, NumericPipeline, build_preprocessor, load_config
 from src.results import regression_scoreboard, regression_verdict, save_regression_run
@@ -140,6 +140,44 @@ class HistoryTests(unittest.TestCase):
         pd.testing.assert_frame_equal(seen[0][0], seen[1][0])
         pd.testing.assert_frame_equal(seen[0][1], seen[1][1])
         self.assertAlmostEqual(seen[0][1].loc[39, "categorical__transport_method"], y.iloc[train].mean())
+
+    def test_flagged_maxima_use_only_earlier_purchases_and_defer_repair(self):
+        history = pd.DataFrame({
+            "customer_id": [7, 7, 7, 8],
+            "purchase_date": ["2024-01-01", "2024-01-02", "2024-02-01", "2024-01-01"],
+            "Total a Pagar": [10., 30., 999., -1.],
+        })
+        rows = pd.DataFrame({
+            "ID": [10, 11, 12, 13, 14], "customer_id": [7, 7, 7, 8, 7],
+            "purchase_date": "2024-02-01", "prior_purchase_count": [2, 3, 3, 1, 2],
+            "prior_total_spend": [40.01, 70., 70.02, 5., 40.],
+            "prior_max_purchase_value": [999., 999., 999., 999., 30.],
+        }, index=[4, 8, 2, 9, 3])
+        cleaned, audit = mark_prior_maximum_missing(rows, history, [10, 11, 12, 13])
+        self.assertTrue(cleaned.iloc[:4].prior_max_purchase_value.isna().all())
+        self.assertEqual(cleaned.at[3, "prior_max_purchase_value"], 30.)
+        self.assertEqual(rows.at[4, "prior_max_purchase_value"], 999.)
+        self.assertEqual(audit.prior_transactions_found.tolist(), [2, 2, 2, 1])
+        # A missing purchase worth 30 cannot change the maximum. At 30.02 it could.
+        self.assertEqual(audit.recovery_status.tolist(), [
+            "complete_history", "incomplete_but_max_verified", "unresolved", "unresolved",
+        ])
+        self.assertEqual(audit.verified_maximum.dropna().tolist(), [30., 30.])
+        self.assertIn("unusable purchase amount", audit.at[3, "reason"])
+
+    def test_annual_recovery_checks_shorter_spend_without_changing_it(self):
+        rows = pd.DataFrame({
+            "ID": [10, 11], "customer_id": [7, 8], "purchase_date": "2025-01-01",
+            "prior_purchase_count": 4, "prior_total_spend": 100.,
+            "purchase_count_180d": 2, "spend_180d": [45., -45.],
+            "purchase_count_365d": 2, "spend_365d": np.nan,
+        }, index=[12, 5])
+        history = pd.DataFrame(columns=["customer_id", "purchase_date", "Total a Pagar"])
+        cleaned, audit = mark_rolling_spend_missing(rows, history, windows=(365,))
+        pd.testing.assert_frame_equal(cleaned, rows)
+        self.assertEqual(audit.ID.tolist(), [10])
+        self.assertEqual(audit.at[0, "verified_spend"], 45.)
+        self.assertEqual(audit.at[0, "reason"], "verified_missing_annual_spend")
 
     def test_annual_balance_requires_consistent_earlier_history(self):
         row = pd.DataFrame({
