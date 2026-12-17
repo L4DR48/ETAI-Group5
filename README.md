@@ -194,6 +194,10 @@ and fits preprocessing on the training rows of each split. Different time period
 can have different numbers of encoded columns, so RFE compares the fraction of
 columns to keep. It then refits on the full training window with that fraction.
 
+**Why the spend target is not log-transformed.** `log1p` on the same temporal folds gave worse errors. For ridge, RMSE rose from
+2,132 to 3,980 EUR and MAE from 1,243 to 1,532 EUR. Linear regression and XGBoost also
+got worse on both. The model therefore predicts spend in EUR (`regression.log_target: false`).
+
 The regression scoreboard ranks higher R² scores first and lower RMSE or MAE
 scores first. The report lists Optuna trials only when tuning ran. An empty
 search space is reported as skipped.
