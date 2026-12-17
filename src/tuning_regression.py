@@ -3,7 +3,7 @@ import pandas as pd
 from sklearn.base import clone
 
 from src.evaluate_regression import evaluate_folds, fallback_settings, fold_table, higher_is_better, to_euros, to_model_scale
-from src.tuning import pipeline_params, suggest
+from src.model import pipeline_params, suggest
 
 
 def tune_pipeline(pipeline, folds, selection_metric: str, search_space: dict, n_trials: int, random_state: int,

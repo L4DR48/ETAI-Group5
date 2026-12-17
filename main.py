@@ -26,8 +26,9 @@ import yaml
 from scripts.make_oof import save_oof
 from src.cleaning import TARGET, predictors
 from src.data import load_data
-from src.evaluate import (cv_report, errors_by_history, evaluate_folds, oof_classification_report,
-                          threshold_rule, validation_labels)
+from src.evaluate_classification import (
+    cv_report, errors_by_history, evaluate_folds, oof_classification_report, threshold_rule, validation_labels,
+)
 from src.model import (ProbeSelector, build_pipeline, build_selector, describe_params, model_label,
                        model_params_text, model_search_space, selection_label, selection_search_space,
                        with_probe)
@@ -137,7 +138,7 @@ def main(argv=None):
         n_trials, tuning_seed = tuning_config["n_trials"], tuning_config["random_state"]
 
         import optuna        # only needed when tuning
-        from src.tuning import nested_cross_validate, tune_pipeline, tuning_report
+        from src.tuning_classification import nested_cross_validate, tune_pipeline, tuning_report
         optuna.logging.set_verbosity(optuna.logging.WARNING)
 
         # Honest estimate on the same outer folds: each outer fold tunes (hyperparameters and

@@ -14,7 +14,7 @@ from predict_regression import main as spend_main, spend_paths
 
 from src.client import calibration_table, campaign, campaign_list, check_history, load_oof, relative_position
 from src.data import LABEL, add_candidate_features
-from src.evaluate import evaluate_folds
+from src.evaluate_classification import evaluate_folds
 from src.validation import Fold
 
 
@@ -56,7 +56,7 @@ class Version13Tests(unittest.TestCase):
         outer, inner = fold(10), fold(1)
         scores = [predictions(outer, [0.4, 0.5]), predictions(inner, [0.2, 0.3])]
         config = {"optimize": True, "grid": {"low": 0.1, "high": 0.9, "step": 0.1}}
-        with patch("src.evaluate.fit_predict_folds", side_effect=scores):
+        with patch("src.evaluate_classification.fit_predict_folds", side_effect=scores):
             table, _, final = evaluate_folds(None, [outer], ["f1"], "f1", config, inner=[[inner]])
         self.assertAlmostEqual(table.loc[0, "threshold"], 0.3)
         self.assertAlmostEqual(table.loc[0, "f1"], 2 / 3)
