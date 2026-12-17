@@ -190,18 +190,21 @@ def model_inputs(new, history, customers, features, label_horizon_days=90, past_
         return predictors(new, is_train=False, history=history.drop(columns=[TARGET, SPEND], errors="ignore"),
                           lookup=customers, features=features, labelled=history,
                           label_horizon_days=label_horizon_days, past_repeat_smoothing=past_repeat_smoothing)
-    return engineered_rows(new, history, customers, label_horizon_days, past_repeat_smoothing, edits)[features]
+    return engineered_rows(new, history, customers, label_horizon_days, past_repeat_smoothing, edits,
+                           requested_features=features)[features]
 
 
-def engineered_rows(new, history, customers, label_horizon_days=90, past_repeat_smoothing=5, edits=None):
+def engineered_rows(new, history, customers, label_horizon_days=90, past_repeat_smoothing=5, edits=None,
+                    *, requested_features=None):
     """The same two steps as predictors (clean_transactions, then add_candidate_features), with the edits
     applied in between: after cleaning, because cleaning checks the history columns against train.csv
     and would put back the train.csv values; before the engineered features, so gap_ratio follows the
-    edited recency. All columns, indexed by ID."""
+    edited recency. Skip the spending terms for models that do not request them."""
     cleaned = clean_transactions(new, history=history.drop(columns=[TARGET, SPEND], errors="ignore"), is_train=False)
     cleaned = apply_history_edits(cleaned, edits or {})
     engineered = add_candidate_features(cleaned, customers, labelled=history, label_horizon_days=label_horizon_days,
-                                        past_repeat_smoothing=past_repeat_smoothing)
+                                        past_repeat_smoothing=past_repeat_smoothing,
+                                        requested_features=requested_features)
     if edits and "past_repeat_rate" in edits:          # learnt from the labels; an edit replaces it
         rate = edits["past_repeat_rate"]
         engineered["past_repeat_rate"] = np.nan if rate is None else float(rate)
@@ -294,10 +297,10 @@ def history_values(purchase, artifacts, edits=None):
     """The history the model sees for this purchase (after cleaning, after `edits`): every history
     column plus past_repeat_rate. Without edits these are the values the app shows to start with."""
     row = complete_purchase(purchase, artifacts)
+    fields = HISTORY_COLUMNS + ["past_repeat_rate"]
     engineered = engineered_rows(pd.DataFrame([row]), artifacts["history"], artifacts["customers"],
-                                 artifacts["horizon"], artifacts["smoothing"], edits).iloc[0]
-    return {col: (None if pd.isna(engineered[col]) else float(engineered[col]))
-            for col in HISTORY_COLUMNS + ["past_repeat_rate"]}
+                                 artifacts["horizon"], artifacts["smoothing"], edits, requested_features=fields).iloc[0]
+    return {col: (None if pd.isna(engineered[col]) else float(engineered[col])) for col in fields}
 
 
 def apply_history_edits(cleaned, edits):

@@ -95,11 +95,12 @@ different official classifier, update `output.submission_path` to a new version
 and regenerate both prediction files. Check that the selected Kaggle file
 matches the output from a fresh checkout.
 
-## Duarte branch experiments
+## V13 classification and the updated Ridge forecast on Duarte
 
-The training defaults in `config.yaml` use the V42 Random Forest and the new Ridge
-spend forecast. Both add `annual_sin`, `annual_cos`, `recent_excess` and
-`historical_pace` to their respective reference inputs. See
+The training defaults in `config.yaml` reproduce the V13 Random Forest.
+Only Ridge adds `annual_sin`, `annual_cos`, `recent_excess` and `historical_pace`
+to its existing inputs. The fifth experimental term, `typical_quarter`, is excluded.
+See
 [notebook 03, Section 10](notebooks/03_feature_engineering.ipynb) for the formulas,
 the feature comparisons and the limitations of reusing the three time periods.
 
@@ -115,8 +116,8 @@ python -m streamlit run app.py -- --local
 
 | Model | Validation over three periods | Output on the supplied data |
 |---|---|---|
-| V42, seed 42 | F1 **0.77039 ± 0.02619**, ROC AUC 0.81928 | Threshold 0.43, 711 of 986 purchases predicted to return |
-| Ridge with the annual rule | RMSE **€1,982.09 ± €127.61**, MAE €1,166.18, R² 0.57106 | A conditional spend estimate for each of those 711 purchases |
+| V13, seed 42 | F1 **0.76481 ± 0.02562**, ROC AUC 0.81823 | Threshold 0.42, 720 of 986 purchases predicted to return |
+| Ridge with the annual rule | RMSE **€1,982.09 ± €127.61**, MAE €1,166.18, R² 0.57106 | A conditional spend estimate for each of those 720 purchases |
 
 The new Ridge uses 50 Optuna trials to choose alpha on earlier data within each
 training window. The outer folds and the saved model then apply the same spending
@@ -129,8 +130,9 @@ The saved model retains its own rule settings. SHAP and LIME explain the
 estimator before these adjustments.
 
 The local CSVs are `submissions/local_predictions.csv` and
-`submissions/local_predictions_regression.csv`. Commands without `--local` for
-prediction and the app still use the reviewed V13 and Ridge in `models/best/`.
+`submissions/local_predictions_regression.csv`. The classifier matches the
+reviewed V13 submission. Use `--local` for the updated Ridge forecast. Without
+`--local`, prediction and the app use the reviewed V13 and earlier Ridge in `models/best/`.
 The following sections describe those reference models.
 
 ## V13 repurchase classifier
@@ -174,9 +176,9 @@ To reproduce the shared submission from the saved classifier, run
 python predict.py
 ```
 
-This writes `submissions/ATI_Group_05_Version13.csv`. For a V13 training run,
-remove the last four engineered features from the classification section of
-`config.yaml` and run `python main.py`. The regression feature list is separate.
+This writes `submissions/ATI_Group_05_Version13.csv`. Running `python main.py`
+followed by `python predict.py --local` reproduces the same decisions with a
+fresh V13 fit. The regression feature list is separate.
 
 V13 fixes the balanced Random Forest at 200 trees, depth 19, at least 10 samples per
 leaf, square-root feature sampling and seed 42. Optuna and feature selection are off.

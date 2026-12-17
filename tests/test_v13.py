@@ -13,12 +13,25 @@ from predict import main as predict_main, prediction_paths
 from predict_regression import main as spend_main, spend_paths
 
 from src.client import calibration_table, campaign, campaign_list, check_history, load_oof, relative_position
-from src.data import LABEL, add_candidate_features
+from src.data import LABEL, SPENDING_FEATURES, add_candidate_features
 from src.evaluate_classification import evaluate_folds
 from src.validation import Fold
 
 
 class Version13Tests(unittest.TestCase):
+    def test_only_regression_requests_the_four_new_spending_features(self):
+        from main import load_config, model_features
+
+        config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
+        classifier = model_features(config)
+        regression = {**config["preprocessing"], **config["regression"]["preprocessing"]}
+        spend = model_features({**config, "preprocessing": regression})
+        self.assertTrue(set(SPENDING_FEATURES).isdisjoint(classifier))
+        self.assertEqual(set(spend) - set(classifier),
+                         {"annual_sin", "annual_cos", "recent_excess", "historical_pace"})
+        self.assertEqual(set(classifier) - set(spend),
+                         {"peak_distance", "alignment", "cost_fraction", "purchase_weekday", "purchase_month_category"})
+
     def test_calendar_cost_and_history_are_row_independent(self):
         rows = pd.DataFrame({
             "customer_id": [7, 7, 8], "purchase_date": ["2024-01-22", "2023-08-03", "2024-01-22"],
@@ -33,6 +46,8 @@ class Version13Tests(unittest.TestCase):
         history = pd.DataFrame({"customer_id": [7] * 4, LABEL: [1, 0, 1, 0],
                                 "purchase_date": ["2023-01-22", "2023-10-24", "2024-01-23", None]})
         full = add_candidate_features(rows, customers, labelled=history)
+        forest = add_candidate_features(rows, customers, labelled=history, requested_features=["alignment"])
+        pd.testing.assert_frame_equal(forest, full.drop(columns=list(SPENDING_FEATURES)))
         alone = add_candidate_features(rows.iloc[[0]], customers, labelled=history)
         pd.testing.assert_frame_equal(full.iloc[[0]], alone)
         self.assertEqual(full.index.tolist(), [12, 4, 17])

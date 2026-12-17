@@ -409,5 +409,5 @@ def predictors(raw, is_train, history, lookup, features, labelled=None, label_ho
         raw, history=history, is_train=is_train
     )
     engineered = add_candidate_features(cleaned, lookup, labelled=labelled, label_horizon_days=label_horizon_days,
-                                        past_repeat_smoothing=past_repeat_smoothing)
+                                        past_repeat_smoothing=past_repeat_smoothing, requested_features=features)
     return engineered.set_index("ID")[features]

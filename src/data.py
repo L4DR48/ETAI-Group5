@@ -12,6 +12,7 @@ LABEL = "repeat_purchase_90d"     # the classification target (also TARGET in sr
 # The six category columns, defined once for the whole project
 CATEGORICALS = ["payment_type", "salesperson", "commercial_zone",
                 "transport_method", "warehouse", "document_series"]
+SPENDING_FEATURES = ("annual_sin", "annual_cos", "recent_excess", "historical_pace")
 
 
 def load_data(path: str) -> pd.DataFrame:
@@ -752,7 +753,8 @@ def purchase_alignment(data, history, label_horizon_days=90):
     return result
 
 
-def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90, past_repeat_smoothing=5):
+def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90, past_repeat_smoothing=5,
+                           *, requested_features=None):
     """Build the engineered features. config.yaml determines which are model inputs.
 
     The training history (`labelled`) supplies purchase dates for alignment and completed
@@ -813,6 +815,10 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     out["alignment"] = purchase_alignment(data, labelled, label_horizon_days)
     out["peak_distance"] = np.cos(_cycle_angle(dates))
     out["cost_fraction"] = data["Custo"].div(net).fillna(0)
+
+    # Notebooks can request all candidates. V13 skips these regression inputs entirely.
+    if requested_features is not None and set(SPENDING_FEATURES).isdisjoint(requested_features):
+        return out
 
     # One annual cycle, scaled by the customer's previous 365 days of spending.
     # Keep both components so the model can learn the timing of the peak.
