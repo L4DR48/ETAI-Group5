@@ -162,11 +162,15 @@ among 986 purchases.
 ## Predicting spend over the next 90 days
 
 **How the two models fit together.** The spend model trains only on returners with a
-known amount. The regression file has a prediction only for the purchases that the
-classifier marks as returning. A predicted returner never gets 0 EUR
-(`regression.zero_fallback`): a prediction of 0 or less is replaced by `spend_365d / 4`,
-or by the training median if that is missing or 0. The app combines the probability and
-the spend into the four segments, so it shows "spend if they return" for every purchase.
+known amount (3,560 of 6,469 training purchases). `predict_regression.py` takes its rows
+from the classification file, so the spend file has a row for exactly the purchases marked
+as returning (for V13, 720 of the 986 test purchases). A predicted returner never gets
+0 EUR (`regression.zero_fallback`): a prediction of 0 or less is replaced by
+`spend_365d / 4`, or by the training median if that is missing or 0.
+`tests/check_regression.py` checks that the two models agree. The app combines the
+probability and the spend into the four segments, so it shows "spend if they return" for
+every purchase. The regression scores are measured on customers who actually returned, so
+they do not include the classifier's errors.
 
 **Final result** (`models/best/metadata.json`): ridge, RMSE **2,125.8 ± 59.7 EUR**, R² **0.508**,
 against 2,155 for the rule `spend_365d / 4` and 3,069 for predicting the mean.
@@ -204,19 +208,72 @@ and fits preprocessing on the training rows of each split. Different time period
 can have different numbers of encoded columns, so RFE compares the fraction of
 columns to keep. It then refits on the full training window with that fraction.
 
-**Why the spend target is not log-transformed.** `log1p` on the same temporal folds gave worse errors. For ridge, RMSE rose from
-2,132 to 3,980 EUR and MAE from 1,243 to 1,532 EUR. Linear regression and XGBoost also
-got worse on both. The model therefore predicts spend in EUR (`regression.log_target: false`).
+### How the spend models were assessed
 
-**Coherence between the two models.** The spend model is trained only on purchases that were
-followed by another within 90 days and have a known spend (3,560 of 6,469). It predicts only
-for purchases the classifier marks as returning: `predict_regression.py` reads the
-classification file, so the spend file has a row for exactly the purchases marked 1 (for V13, 720 of the 986 test purchases).
-A customer expected to return is never given 0 EUR. When ridge predicts 0 or less, the spend
-is `spend_365d / 4`, or the median spend of the training returners if that is also 0
-(`regression.zero_fallback`). `tests/check_regression.py` checks that the models agree.
-The regression scores are measured on customers who actually returned, so they do not include
-the classifier's errors.
+- **Folds:** 3 expanding time-based folds with a 90-day label gap, on returners only.
+- **Metric:** RMSE in EUR selects the model. MAE and R² are reported next to it.
+- **Tuning:** nested cross-validation. Each outer fold tunes on 3 inner folds of its own
+  training rows (Optuna, 50 trials), so the validation rows never choose a setting.
+- **Floors:** the mean training spend (RMSE 3,069 EUR) and the rule `spend_365d / 4`
+  (2,155 EUR).
+
+### Model comparison and train/validation gap
+
+| Model | Train RMSE | Validation RMSE (± fold std) | Gap | MAE | R² |
+|---|---|---|---|---|---|
+| Linear regression | 1,749 | 2,127 ± 110 | 378 | 1,249 | 0.507 |
+| XGBoost | 1,546 | 2,131 ± 121 | 585 | 1,259 | 0.509 |
+| **Ridge (chosen)** | 1,755 | 2,132 ± 64 | 377 | 1,243 | 0.505 |
+| Random forest | 1,498 | 2,250 ± 140 | 752 | 1,269 | 0.450 |
+| Histogram gradient boosting | 1,607 | 2,259 ± 69 | 651 | 1,290 | 0.447 |
+| Rule `spend_365d / 4` | 1,917 | 2,155 ± 51 | 238 | 1,279 | 0.495 |
+
+All values are means over the folds, scored before the zero fallback. With the fallback,
+the final ridge has validation RMSE 2,126 EUR, MAE 1,236 EUR, R² 0.508 and a gap of 371.
+
+- **Why ridge.** Linear regression, XGBoost and ridge are tied: 4 EUR apart, far less than
+  the variation between folds. Ridge varies least between folds, overfits less than
+  XGBoost and is easier to explain. Linear regression has a marginally lower RMSE.
+- **Overfitting.** Part of every gap comes from the validation periods being harder to
+  predict, since the rule fits nothing and still has a gap of 238 EUR. Ridge and linear
+  regression overfit little. The tree models fit the training rows much more closely.
+
+### Target and preprocessing
+
+Validation RMSE in EUR:
+
+| Target and money columns | Ridge | Linear | XGBoost |
+|---|---|---|---|
+| **EUR target, money columns in EUR** | **2,132** | **2,127** | **2,131** |
+| EUR target, classifier's `log1p` and capping | 2,625 | 2,708 | 2,237 |
+| Log target, money columns in EUR | 3,980 | 2,961 | 2,574 |
+| Log target, classifier's `log1p` and capping | 2,823 | 3,043 | 2,526 |
+
+- **The target is not log-transformed** (`regression.log_target: false`). `log1p` makes
+  `spend_next_90d` almost symmetric, but it gave worse RMSE for all three models.
+- **Money columns stay in EUR**, without the `log1p` and capping the classifier uses.
+  Counts and gaps keep `log1p`. The other steps are median imputation, robust scaling,
+  one-hot and target encoding of the categories, and removal of `spend_30d`.
+
+### Feature engineering and selection
+
+Validation RMSE in EUR, compared with the chosen setup:
+
+| Model | Chosen setup | Adding `spend_pace_ratio` | With `vote` feature selection |
+|---|---|---|---|
+| Ridge | 2,132 | 2,127 | 2,143 |
+| Linear | 2,127 | 2,128 | 2,129 |
+| XGBoost | 2,131 | 2,221 | 2,176 |
+
+- **Engineered features used:** `gap_ratio`, `tax_rate`, `island_missing` and
+  `past_repeat_rate`.
+- **`spend_pace_ratio`** (spend in the last 90 days against a quarter of the last 365)
+  gave no real gain and hurt XGBoost, so it is not used.
+- **Feature selection** (a vote of random forest, gradient boosting and lasso, 2 of 3)
+  did not improve any model, so it is off.
+
+Every run is a row in `results/runs_regression.csv`, with its report in
+`results/regression/`.
 
 The regression scoreboard ranks higher R² scores first and lower RMSE or MAE
 scores first. The report lists Optuna trials only when tuning ran. An empty
