@@ -225,10 +225,11 @@ data/processed/
 
 
 .DS_Store
-# run reports stay local, but the scoreboard is shared
+# Share scoreboards and the original V12 report that documents the V13 forest settings
 results/*
 !results/runs_regression.csv
 !results/runs.csv
+!results/run_20261214_102650.txt
 !results/regression/
 models/*
 !models/best/
