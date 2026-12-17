@@ -161,6 +161,16 @@ among 986 purchases.
 
 ## Predicting spend over the next 90 days
 
+**How the two models fit together.** The spend model trains only on returners with a
+known amount. The regression file has a prediction only for the purchases that the
+classifier marks as returning. A predicted returner never gets 0 EUR
+(`regression.zero_fallback`): a prediction of 0 or less is replaced by `spend_365d / 4`,
+or by the training median if that is missing or 0. The app combines the probability and
+the spend into the four segments, so it shows "spend if they return" for every purchase.
+
+**Final result** (`models/best/metadata.json`): ridge, RMSE **2,125.8 ± 59.7 EUR**, R² **0.508**,
+against 2,155 for the rule `spend_365d / 4` and 3,069 for predicting the mean.
+
 From the project root, run these commands to evaluate the official models.
 
 ```bash
