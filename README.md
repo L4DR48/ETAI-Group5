@@ -95,7 +95,40 @@ different official classifier, update `output.submission_path` to a new version
 and regenerate both prediction files. Check that the selected Kaggle file
 matches the output from a fresh checkout.
 
-## Reproducing the V13 repurchase classifier
+## V13 repurchase classifier
+
+### How V12 informed V13
+
+The [original V12 training report](results/run_20261214_102650.txt) records
+run `20261214_102650` on 14 December 2026. Its references to `config.yaml`
+describe the configuration at the time. The current file runs V13.
+
+**V12 model selection.** We fixed the forest at 200 trees with balanced class
+weights and seed 42. We used Optuna to maximise F1 with 100 trials per study,
+three chronological folds and a 90-day label gap. In nested validation, each
+outer fold used parameters and a threshold selected on earlier data. The mean
+outer F1 was **0.768 ± 0.022** (report lines 42–59).
+
+We then ran a final search across the development data. [Trial 44](results/run_20261214_102650.txt#L61-L83)
+selected `max_depth=19`, `min_samples_leaf=10` and `max_features="sqrt"`,
+with a threshold of **0.39**. Its mean F1 of **0.775** was the highest score
+among the 100 trials on the same folds used for selection. It is an optimistic
+estimate of future performance.
+
+**V13 changes.** We kept those forest settings fixed to evaluate the revised
+inputs without another hyperparameter search. Both versions use
+`purchase_weekday` and `purchase_month_category`. V13 added `alignment`,
+`peak_distance` and `cost_fraction`. V12 allowed purchases in the 90-day gap
+to supply history during validation. V13 excludes them from both training
+and history to match the information available at prediction time.
+
+V13 re-estimated the decision threshold on training data. The
+[official model metadata](models/best/metadata.json) records the final threshold
+of **0.42** and mean validation F1 of **0.76481 ± 0.02562**. The two versions
+differ in features, history policy and tuning procedure, so the score difference
+cannot be attributed to any one change.
+
+### Reproducing the current classifier
 
 To reproduce the classifier locally and compare with the official output, use
 
