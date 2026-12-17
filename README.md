@@ -198,6 +198,16 @@ columns to keep. It then refits on the full training window with that fraction.
 2,132 to 3,980 EUR and MAE from 1,243 to 1,532 EUR. Linear regression and XGBoost also
 got worse on both. The model therefore predicts spend in EUR (`regression.log_target: false`).
 
+**Coherence between the two models.** The spend model is trained only on purchases that were
+followed by another within 90 days and have a known spend (3,560 of 6,469). It predicts only
+for purchases the classifier marks as returning: `predict_regression.py` reads the
+classification file, so both files name the same rows (720 of 986 for the V13 submission).
+A customer expected to return is never given 0 EUR. When ridge predicts 0 or less, the spend
+is `spend_365d / 4`, or the median spend of the training returners if that is also 0
+(`regression.zero_fallback`). `tests/check_regression.py` checks that the models agree.
+The regression scores are measured on customers who actually returned, so they do not include
+the classifier's errors.
+
 The regression scoreboard ranks higher R² scores first and lower RMSE or MAE
 scores first. The report lists Optuna trials only when tuning ran. An empty
 search space is reported as skipped.
