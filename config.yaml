@@ -317,23 +317,23 @@ explain:                                            # class 14 (src/explain.py):
     recency: ["days_since_previous_purchase", "prior_mean_gap_days", "prior_std_gap_days", "gap_ratio"]
 
 output:
+  best_dir: "models/best"  # Reviewed models, metadata and matching validation predictions.
   regression_scoreboard: "results/runs_regression.csv"
   regression_results_dir: "results/regression"
   regression_predictions_path: "submissions/regression_predictions.csv"   # ID, repeat_purchase_90d, spend_next_90d (predicted returners only)
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
-  model_path: "models/model.joblib"                 # the final fitted pipeline, used by predict.py (overwritten each run)
+  model_path: "models/model.joblib"                 # local experiments only
   submission_path: "submissions/ATI_Group_05_Version13.csv"   # ID, repeat_purchase_90d
   scoreboard: "results/runs.csv"   # one row per run; delete it when the data, cleaning or folds change
 
 client:                                             # the client interface (streamlit run app.py; logic in src/client.py)
-  # The spend model, saved by the regression script: a joblib dict with "pipeline" (predicts the spend of
+  # Local spend model saved by the regression script: a joblib dict with "pipeline" (predicts the spend of
   # a customer who returns), "features" (its input columns), optionally "log_target" (true: the pipeline
   # predicts log1p(spend)) and "metrics" ({"MAE": ..., "RMSE": ...} from validation, shown in the app).
-  # Until it exists, the app shows the spend as "Not yet" and no segments.
+  # The app reads the reviewed copy in output.best_dir.
   regression_model_path: "models/regression.joblib"
   # Spend that separates high from low in the segments: "median" (median spend of the customers who came
   # back in train, after cleaning) or a number in EUR
   spend_cut: "median"
-  # main.py saves validation probabilities and the classifier run ID here. The app
-  # uses matching runs for purchase percentiles, calibration and campaign estimates.
-  oof_path: "models/oof_predictions.csv"
+  # Local validation predictions. Only an accepted classifier updates the shared copy.
+  oof_path: "models/local_oof_predictions.csv"

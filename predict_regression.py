@@ -18,6 +18,7 @@ import pandas as pd
 import yaml
 
 from predict import _same_path
+from src.artifacts import protect
 from src.cleaning import TARGET
 from src.client import load_artifacts, predict_batch, regression_predictions
 
@@ -40,6 +41,7 @@ def spend_paths(config, submission_path=None, input_path=None, output_path=None,
         spend = chosen.with_name(f"{chosen.stem}_regression.csv") if input_path else official_spend
     if input_path:
         protected.append(official_spend)
+    protect(config, spend)
     if spend.is_dir() or any(_same_path(spend, p) for p in protected):
         raise ValueError(f"Choose another output file. {spend} is a directory or a protected path.")
     return chosen, source, spend
@@ -52,10 +54,14 @@ def main(argv=None):
     parser.add_argument("--output", help="Spend CSV (default: output.regression_predictions_path, "
                                          "or <submission>_regression.csv with --input)")
     parser.add_argument("--config", default="config.yaml")
+    parser.add_argument("--local", action="store_true", help="Use the local experiment and a separate output.")
     args = parser.parse_args(argv)
 
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
+    if args.local:
+        args.submission = args.submission or "submissions/local_predictions.csv"
+        args.input = args.input or config["data"]["test_path"]
     try:
         chosen, source, output = spend_paths(config, args.submission, args.input, args.output, args.config)
     except ValueError as exc:
@@ -70,9 +76,12 @@ def main(argv=None):
     if set(submission["ID"]) != set(purchases["ID"]) or not submission[TARGET].isin([0, 1]).all():
         parser.error(f"{chosen} must have one row, with 0 or 1, for every ID in {source}.")
 
-    artifacts = load_artifacts(config)
+    try:
+        artifacts = load_artifacts(config, local=args.local)
+    except (OSError, ValueError, ImportError) as exc:
+        parser.error(str(exc))
     if artifacts["regression"] is None:
-        parser.error("No spend model found. Run python main_regression.py first.")
+        parser.error("No spend model found. Run python main_regression.py" + ("" if args.local else " --save-best"))
     results = predict_batch(purchases, artifacts)
     # The chosen submission decides who returns, not the classifier saved on this machine
     results["decision"] = results["ID"].map(submission.set_index("ID")[TARGET]).astype(bool)

@@ -40,6 +40,8 @@ def save_oof(path, run, raw, folds, probabilities):
     rows["spend"] = spend_targets(raw).reindex(rows.index)
     columns = ["model_run", "fold", "ID", "customer_id", "purchase_date", "probability", "label", "spend"]
     oof = rows.rename_axis("ID").reset_index()[columns]
+    if not path:
+        return oof
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     oof.to_csv(path, index=False)
@@ -49,6 +51,8 @@ def save_oof(path, run, raw, folds, probabilities):
 def main():
     with open(ROOT / "config.yaml", encoding="utf-8") as f:
         config = yaml.safe_load(f)
+    from src.artifacts import check_outputs
+    check_outputs(config)
     bundle = joblib.load(ROOT / config["output"]["model_path"])
     if (config.get("tuning") or {}).get("enabled") or "select" in bundle["pipeline"].named_steps:
         raise ValueError("Run main.py to regenerate predictions with tuning or feature selection inside each fold.")

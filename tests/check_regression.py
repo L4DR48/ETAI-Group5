@@ -1,6 +1,6 @@
 """Checks that the classification and the regression agree (the "coherence" of the brief). Run from the repo root:
 python tests/check_regression.py [other_config.yaml]
-(needs models/model.joblib from main.py and the spend model from main_regression.py; never trains anything)
+(needs the official classifier and spend model in models/best/; never trains anything)
 
 a) the regression file (src.client.regression_predictions, what predict_regression.py writes) has exactly the columns of the
    brief: ID, repeat_purchase_90d, spend_next_90d.
@@ -33,7 +33,7 @@ config_path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "config.yaml"
 config = yaml.safe_load(open(config_path, encoding="utf-8"))
 artifacts = load_artifacts(config)
 if artifacts["regression"] is None:
-    sys.exit("No spend model found: run python main_regression.py first (client.regression_model_path).")
+    sys.exit("No spend model found: run python main_regression.py --save-best first.")
 test = pd.read_csv(ROOT / config["data"]["test_path"])
 failures = []
 

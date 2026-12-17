@@ -231,5 +231,11 @@ results/*
 !results/runs.csv
 !results/regression/
 models/*
-!models/oof_predictions.csv
+!models/best/
+models/best/*
+!models/best/model.joblib
+!models/best/regression.joblib
+!models/best/oof_predictions.csv
+!models/best/metadata.json
+submissions/local_predictions*.csv
 predictions.csv

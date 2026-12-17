@@ -1,0 +1,1954 @@
+{
+  "regression": {
+    "task": "regression",
+    "run": "20261217_141607",
+    "model": "ridge",
+    "metric": "rmse",
+    "mean": 2131.728961775864,
+    "std": 63.97191589447054,
+    "metrics": {
+      "rmse": {
+        "mean": 2131.728961775864,
+        "std": 63.97191589447054
+      },
+      "mae": {
+        "mean": 1242.8545579067975,
+        "std": 30.785533376471786
+      },
+      "r2": {
+        "mean": 0.5050524613382538,
+        "std": 0.07156864456619629
+      }
+    },
+    "threshold": null,
+    "features": [
+      "Total a Pagar",
+      "Total Desc_ Linha",
+      "days_since_previous_purchase",
+      "customer_tenure_days",
+      "prior_purchase_count",
+      "prior_total_spend",
+      "prior_mean_purchase_value",
+      "prior_std_purchase_value",
+      "prior_min_purchase_value",
+      "prior_max_purchase_value",
+      "prior_mean_gap_days",
+      "prior_std_gap_days",
+      "purchase_count_30d",
+      "spend_30d",
+      "purchase_count_90d",
+      "spend_90d",
+      "purchase_count_180d",
+      "spend_180d",
+      "purchase_count_365d",
+      "spend_365d",
+      "gap_ratio",
+      "tax_rate",
+      "island_missing",
+      "past_repeat_rate",
+      "payment_type",
+      "salesperson",
+      "commercial_zone",
+      "transport_method",
+      "warehouse",
+      "document_series"
+    ],
+    "config": {
+      "data": {
+        "train_path": "data/train.csv",
+        "test_path": "data/test.csv",
+        "customers_path": "data/clientes.csv",
+        "id_column": "ID",
+        "customer_column": "customer_id",
+        "date_column": "purchase_date",
+        "target": "repeat_purchase_90d",
+        "never_features": [
+          "ID",
+          "customer_id",
+          "purchase_date",
+          "spend_next_90d"
+        ]
+      },
+      "cv": {
+        "n_splits": 3,
+        "initial_train_fraction": 0.6,
+        "label_horizon_days": 90,
+        "gap_rows_as_history": false,
+        "metrics": [
+          "accuracy",
+          "balanced_accuracy",
+          "precision",
+          "recall",
+          "f1",
+          "fbeta_2",
+          "roc_auc",
+          "average_precision"
+        ],
+        "selection_metric": "f1",
+        "imputation_strategies": [
+          "median",
+          "mean",
+          "knn",
+          "iterative",
+          "random_forest"
+        ]
+      },
+      "threshold": {
+        "optimize": true,
+        "choose_on": "all",
+        "default": 0.5,
+        "grid": {
+          "low": 0.05,
+          "high": 0.95,
+          "step": 0.01
+        }
+      },
+      "preprocessing": {
+        "numeric_features": [
+          "Total a Pagar",
+          "Total Desc_ Linha",
+          "days_since_previous_purchase",
+          "customer_tenure_days",
+          "prior_purchase_count",
+          "prior_total_spend",
+          "prior_mean_purchase_value",
+          "prior_std_purchase_value",
+          "prior_min_purchase_value",
+          "prior_max_purchase_value",
+          "prior_mean_gap_days",
+          "prior_std_gap_days",
+          "purchase_count_30d",
+          "spend_30d",
+          "purchase_count_90d",
+          "spend_90d",
+          "purchase_count_180d",
+          "spend_180d",
+          "purchase_count_365d",
+          "spend_365d"
+        ],
+        "engineered_features": [
+          "gap_ratio",
+          "tax_rate",
+          "island_missing",
+          "past_repeat_rate",
+          "alignment",
+          "peak_distance",
+          "cost_fraction"
+        ],
+        "past_repeat_smoothing": 5,
+        "categorical_features": [
+          "payment_type",
+          "salesperson",
+          "commercial_zone",
+          "transport_method",
+          "warehouse",
+          "document_series",
+          "purchase_weekday",
+          "purchase_month_category"
+        ],
+        "drop_correlated": [
+          "spend_30d"
+        ],
+        "log1p_columns": [
+          "Total a Pagar",
+          "Total Desc_ Linha",
+          "days_since_previous_purchase",
+          "prior_purchase_count",
+          "prior_total_spend",
+          "prior_mean_purchase_value",
+          "prior_std_purchase_value",
+          "prior_min_purchase_value",
+          "prior_max_purchase_value",
+          "prior_mean_gap_days",
+          "prior_std_gap_days",
+          "purchase_count_30d",
+          "spend_30d",
+          "purchase_count_90d",
+          "spend_90d",
+          "purchase_count_180d",
+          "spend_180d",
+          "purchase_count_365d",
+          "spend_365d",
+          "gap_ratio"
+        ],
+        "cap_quantiles": [
+          null,
+          0.99
+        ],
+        "cap_columns": [
+          "Total a Pagar",
+          "Total Desc_ Linha",
+          "prior_total_spend",
+          "prior_mean_purchase_value",
+          "prior_std_purchase_value",
+          "prior_min_purchase_value",
+          "prior_max_purchase_value",
+          "spend_90d",
+          "spend_180d",
+          "spend_365d"
+        ],
+        "scaler": "robust",
+        "min_frequency": 20,
+        "encoder": "onehot_target",
+        "target_encoder_min_levels": 20,
+        "encoder_random_state": 42,
+        "add_indicator": false,
+        "no_history_days": 4000,
+        "no_history_ratio": 10,
+        "imputation": {
+          "numeric_strategy": "median",
+          "n_neighbors": 5,
+          "max_iter": 10,
+          "n_estimators": 50,
+          "random_state": 42
+        },
+        "anomaly": {
+          "method": "none",
+          "n_neighbors": 20,
+          "random_state": 42
+        }
+      },
+      "feature_selection": {
+        "enabled": false,
+        "method": "probe",
+        "voters": [
+          "f_test",
+          "mutual_info",
+          "random_forest",
+          "rfe"
+        ],
+        "min_votes": 2,
+        "random_state": 42,
+        "lasso_alpha": 0.01,
+        "search_space": {
+          "select__min_votes": {
+            "type": "int",
+            "low": 1,
+            "high": 3
+          }
+        },
+        "probe": {
+          "column": "random_noise",
+          "n_repeats": 10,
+          "min_wins": null,
+          "holdout_fraction": 0.25,
+          "group_categoricals": true,
+          "forest_params": {
+            "n_estimators": 200,
+            "min_samples_leaf": 14,
+            "max_features": "sqrt",
+            "class_weight": "balanced"
+          }
+        }
+      },
+      "model": {
+        "type": "random_forest",
+        "params": {
+          "n_estimators": 200,
+          "max_depth": 19,
+          "min_samples_leaf": 10,
+          "max_features": "sqrt",
+          "random_state": 42,
+          "n_jobs": 5,
+          "class_weight": "balanced"
+        }
+      },
+      "tuning": {
+        "enabled": false,
+        "n_trials": 50,
+        "n_splits": 3,
+        "random_state": 42,
+        "search_spaces": {
+          "logistic_regression": {
+            "model__C": {
+              "type": "float",
+              "low": 0.001,
+              "high": 100.0,
+              "log": true
+            },
+            "model__l1_ratio": {
+              "type": "categorical",
+              "choices": [
+                0.0,
+                1.0
+              ]
+            },
+            "model__solver": {
+              "type": "categorical",
+              "choices": [
+                "saga"
+              ]
+            }
+          },
+          "dummy": {
+            "model__strategy": {
+              "type": "categorical",
+              "choices": [
+                "most_frequent",
+                "prior",
+                "stratified"
+              ]
+            }
+          },
+          "decision_tree": {
+            "model__max_depth": {
+              "type": "int",
+              "low": 1,
+              "high": 20
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__criterion": {
+              "type": "categorical",
+              "choices": [
+                "gini",
+                "entropy"
+              ]
+            }
+          },
+          "random_forest": {
+            "model__max_depth": {
+              "type": "int",
+              "low": 2,
+              "high": 30
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__max_features": {
+              "type": "categorical",
+              "choices": [
+                "sqrt",
+                0.5,
+                1.0
+              ]
+            }
+          },
+          "oblique_random_forest": {
+            "model__estimator__tree__max_depth": {
+              "type": "int",
+              "low": 2,
+              "high": 30
+            },
+            "model__estimator__tree__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__estimator__project__n_components": {
+              "type": "int",
+              "low": 3,
+              "high": 30
+            }
+          },
+          "adaboost": {
+            "model__estimator__max_depth": {
+              "type": "int",
+              "low": 1,
+              "high": 8
+            },
+            "model__n_estimators": {
+              "type": "int",
+              "low": 25,
+              "high": 400,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 1.0,
+              "log": true
+            }
+          },
+          "gradient_boosting": {
+            "model__n_estimators": {
+              "type": "int",
+              "low": 25,
+              "high": 500,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 0.5,
+              "log": true
+            },
+            "model__max_depth": {
+              "type": "int",
+              "low": 1,
+              "high": 6
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__subsample": {
+              "type": "float",
+              "low": 0.5,
+              "high": 1.0
+            }
+          },
+          "hist_gradient_boosting": {
+            "model__max_iter": {
+              "type": "int",
+              "low": 25,
+              "high": 500,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 0.5,
+              "log": true
+            },
+            "model__max_leaf_nodes": {
+              "type": "int",
+              "low": 2,
+              "high": 63,
+              "log": true
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 5,
+              "high": 200,
+              "log": true
+            },
+            "model__l2_regularization": {
+              "type": "float",
+              "low": 1e-06,
+              "high": 10.0,
+              "log": true
+            }
+          },
+          "naive_bayes": {
+            "model__var_smoothing": {
+              "type": "float",
+              "low": 1e-12,
+              "high": 0.1,
+              "log": true
+            }
+          },
+          "xgboost": {
+            "model__n_estimators": {
+              "type": "int",
+              "low": 50,
+              "high": 600,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 0.3,
+              "log": true
+            },
+            "model__max_depth": {
+              "type": "int",
+              "low": 1,
+              "high": 8
+            },
+            "model__min_child_weight": {
+              "type": "float",
+              "low": 1.0,
+              "high": 50.0,
+              "log": true
+            },
+            "model__subsample": {
+              "type": "float",
+              "low": 0.5,
+              "high": 1.0
+            },
+            "model__colsample_bytree": {
+              "type": "float",
+              "low": 0.5,
+              "high": 1.0
+            },
+            "model__reg_lambda": {
+              "type": "float",
+              "low": 0.01,
+              "high": 10.0,
+              "log": true
+            },
+            "model__reg_alpha": {
+              "type": "float",
+              "low": 0.001,
+              "high": 10.0,
+              "log": true
+            },
+            "model__gamma": {
+              "type": "float",
+              "low": 0.0,
+              "high": 5.0
+            }
+          },
+          "extra_trees": {
+            "model__max_depth": {
+              "type": "int",
+              "low": 2,
+              "high": 30
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__max_features": {
+              "type": "categorical",
+              "choices": [
+                "sqrt",
+                0.5,
+                1.0
+              ]
+            }
+          },
+          "mlp": {
+            "model__hidden_units": {
+              "type": "int",
+              "low": 8,
+              "high": 128,
+              "log": true
+            },
+            "model__n_layers": {
+              "type": "int",
+              "low": 1,
+              "high": 3
+            },
+            "model__alpha": {
+              "type": "float",
+              "low": 1e-05,
+              "high": 1.0,
+              "log": true
+            },
+            "model__learning_rate_init": {
+              "type": "float",
+              "low": 0.0001,
+              "high": 0.01,
+              "log": true
+            }
+          },
+          "catboost": {
+            "model__iterations": {
+              "type": "int",
+              "low": 100,
+              "high": 1000,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 0.3,
+              "log": true
+            },
+            "model__depth": {
+              "type": "int",
+              "low": 3,
+              "high": 8
+            },
+            "model__l2_leaf_reg": {
+              "type": "float",
+              "low": 1.0,
+              "high": 30.0,
+              "log": true
+            }
+          }
+        }
+      },
+      "regression": {
+        "cv": {
+          "gap_rows_as_history": false
+        },
+        "preprocessing": {
+          "engineered_features": [
+            "gap_ratio",
+            "tax_rate",
+            "island_missing",
+            "past_repeat_rate"
+          ],
+          "categorical_features": [
+            "payment_type",
+            "salesperson",
+            "commercial_zone",
+            "transport_method",
+            "warehouse",
+            "document_series"
+          ],
+          "cap_quantiles": null,
+          "log1p_columns": [
+            "days_since_previous_purchase",
+            "prior_purchase_count",
+            "prior_mean_gap_days",
+            "prior_std_gap_days",
+            "purchase_count_30d",
+            "purchase_count_90d",
+            "purchase_count_180d",
+            "purchase_count_365d",
+            "gap_ratio"
+          ]
+        },
+        "log_target": false,
+        "explain": {
+          "enabled": true,
+          "scoring": "neg_root_mean_squared_error",
+          "background_rows": 200,
+          "ids": []
+        },
+        "rule": {
+          "column": "spend_365d",
+          "divisor": 4
+        },
+        "metrics": [
+          "rmse",
+          "mae",
+          "r2"
+        ],
+        "selection_metric": "rmse",
+        "model": {
+          "type": "ridge",
+          "params": {
+            "alpha": 1.0
+          }
+        },
+        "feature_selection": {
+          "enabled": false,
+          "method": "vote",
+          "min_votes": 2,
+          "random_state": 42,
+          "lasso_alpha": 0.01
+        },
+        "tuning": {
+          "enabled": true,
+          "n_trials": 50,
+          "n_splits": 3,
+          "random_state": 42,
+          "search_spaces": {
+            "ridge": {
+              "model__alpha": {
+                "type": "float",
+                "low": 0.01,
+                "high": 1000.0,
+                "log": true
+              }
+            },
+            "random_forest": {
+              "model__max_depth": {
+                "type": "int",
+                "low": 2,
+                "high": 30
+              },
+              "model__min_samples_leaf": {
+                "type": "int",
+                "low": 1,
+                "high": 200,
+                "log": true
+              },
+              "model__max_features": {
+                "type": "categorical",
+                "choices": [
+                  "sqrt",
+                  0.5,
+                  1.0
+                ]
+              }
+            },
+            "linear_regression": {},
+            "hist_gradient_boosting": {
+              "model__max_iter": {
+                "type": "int",
+                "low": 25,
+                "high": 500,
+                "log": true
+              },
+              "model__learning_rate": {
+                "type": "float",
+                "low": 0.01,
+                "high": 0.5,
+                "log": true
+              },
+              "model__max_leaf_nodes": {
+                "type": "int",
+                "low": 2,
+                "high": 63,
+                "log": true
+              },
+              "model__min_samples_leaf": {
+                "type": "int",
+                "low": 5,
+                "high": 200,
+                "log": true
+              },
+              "model__l2_regularization": {
+                "type": "float",
+                "low": 1e-06,
+                "high": 10.0,
+                "log": true
+              }
+            },
+            "xgboost": {
+              "model__n_estimators": {
+                "type": "int",
+                "low": 50,
+                "high": 600,
+                "log": true
+              },
+              "model__learning_rate": {
+                "type": "float",
+                "low": 0.01,
+                "high": 0.3,
+                "log": true
+              },
+              "model__max_depth": {
+                "type": "int",
+                "low": 1,
+                "high": 8
+              },
+              "model__min_child_weight": {
+                "type": "float",
+                "low": 1.0,
+                "high": 50.0,
+                "log": true
+              },
+              "model__subsample": {
+                "type": "float",
+                "low": 0.5,
+                "high": 1.0
+              },
+              "model__colsample_bytree": {
+                "type": "float",
+                "low": 0.5,
+                "high": 1.0
+              },
+              "model__reg_lambda": {
+                "type": "float",
+                "low": 0.01,
+                "high": 10.0,
+                "log": true
+              },
+              "model__reg_alpha": {
+                "type": "float",
+                "low": 0.001,
+                "high": 10.0,
+                "log": true
+              }
+            }
+          }
+        }
+      },
+      "explain": {
+        "enabled": true,
+        "scoring": "roc_auc",
+        "n_repeats": 5,
+        "n_rows": 300,
+        "n_background": 50,
+        "lime_num_features": 5,
+        "lime_num_samples": 5000,
+        "random_state": 42,
+        "ids": [],
+        "groups": {
+          "purchase_counts": [
+            "prior_purchase_count",
+            "purchase_count_30d",
+            "purchase_count_90d",
+            "purchase_count_180d",
+            "purchase_count_365d"
+          ],
+          "spend_history": [
+            "prior_total_spend",
+            "spend_90d",
+            "spend_180d",
+            "spend_365d"
+          ],
+          "purchase_values": [
+            "prior_mean_purchase_value",
+            "prior_std_purchase_value",
+            "prior_min_purchase_value",
+            "prior_max_purchase_value"
+          ],
+          "recency": [
+            "days_since_previous_purchase",
+            "prior_mean_gap_days",
+            "prior_std_gap_days",
+            "gap_ratio"
+          ]
+        }
+      },
+      "output": {
+        "best_dir": "models/best",
+        "regression_scoreboard": "results/runs_regression.csv",
+        "regression_results_dir": "results/regression",
+        "regression_predictions_path": "submissions/regression_predictions.csv",
+        "results_dir": "results",
+        "model_path": "models/model.joblib",
+        "submission_path": "submissions/ATI_Group_05_Version13.csv",
+        "scoreboard": "results/runs.csv"
+      },
+      "client": {
+        "regression_model_path": "models/regression.joblib",
+        "spend_cut": "median",
+        "oof_path": "models/local_oof_predictions.csv"
+      }
+    },
+    "validation": {
+      "data_sha256": {
+        "train_path": "e8598a3402d81ce72966a4585dde79483be779be25542daf47d7a28fa7adc5a5",
+        "customers_path": "a2728544cd85f83859ab164199c65bc16601384f8f687e84a76d37409f255740"
+      },
+      "folds": [
+        {
+          "train": {
+            "rows": 2077,
+            "start": "2015-07-12",
+            "end": "2021-05-01",
+            "sha256": "1bf5c7354d7624a1705db3e3a8d5ac7564ab5229d1af9f252797c66e35797002"
+          },
+          "validation": {
+            "rows": 435,
+            "start": "2021-08-03",
+            "end": "2022-10-17",
+            "sha256": "8bc3601e4a026399bfe93a842838ca289ce2460749bb71d509f317f537613fdb"
+          }
+        },
+        {
+          "train": {
+            "rows": 2539,
+            "start": "2015-07-12",
+            "end": "2022-07-23",
+            "sha256": "355582036e192bab98cab5c85475cf5a59e7e8157e33cc31932e9831beb6f613"
+          },
+          "validation": {
+            "rows": 478,
+            "start": "2022-10-24",
+            "end": "2023-12-08",
+            "sha256": "2436b4fc34efc964736374cb26a4f361731636f392f3012dd9db804bdb86de8f"
+          }
+        },
+        {
+          "train": {
+            "rows": 2942,
+            "start": "2015-07-12",
+            "end": "2023-09-04",
+            "sha256": "7a055c247f53f39668abc436b4043b85737a66a4ac3abfdd53ea8592890654e8"
+          },
+          "validation": {
+            "rows": 469,
+            "start": "2023-12-09",
+            "end": "2025-02-15",
+            "sha256": "4f7266578b9592be786a1678ba339c62c2c50f2dead3f22814cbb8cf3863b0de"
+          }
+        }
+      ],
+      "label_horizon_days": 90,
+      "gap_rows_as_history": false,
+      "protocol": "temporal-outer-mean-v1"
+    },
+    "fold_scores": [
+      {
+        "fold": 1,
+        "rows": 435,
+        "train": 1698.9252749602147,
+        "validation": 2064.1168046529942,
+        "gap": 365.19152969277957,
+        "rmse": 2064.1168046529942,
+        "mae": 1273.601468930273,
+        "r2": 0.5321239165141782,
+        "inner_best": 2039.3711677050585,
+        "model__alpha": 53.96408491674137
+      },
+      {
+        "fold": 2,
+        "rows": 478,
+        "train": 1761.8428878527545,
+        "validation": 2191.3003887747545,
+        "gap": 429.457500922,
+        "rmse": 2191.3003887747545,
+        "mae": 1242.931657794776,
+        "r2": 0.42389703897845765,
+        "inner_best": 1951.297326246781,
+        "model__alpha": 53.96408491674137
+      },
+      {
+        "fold": 3,
+        "rows": 469,
+        "train": 1803.3113282407369,
+        "validation": 2139.769691899842,
+        "gap": 336.4583636591053,
+        "rmse": 2139.769691899842,
+        "mae": 1212.030546995343,
+        "r2": 0.5591364285221253,
+        "inner_best": 2070.8676720915437,
+        "model__alpha": 20.839407900702355
+      }
+    ],
+    "versions": {
+      "python": "3.12.14",
+      "scikit-learn": "1.9.1",
+      "joblib": "1.6.0",
+      "pandas": "3.0.6",
+      "numpy": "2.5.4",
+      "scipy": "1.18.1",
+      "optuna": "5.0.0",
+      "xgboost": "3.4.1",
+      "lightgbm": "4.7.0",
+      "shap": "0.54.1",
+      "lime": "0.2.0.1",
+      "streamlit": "1.68.0",
+      "PyYAML": "6.0.3"
+    },
+    "git": {
+      "commit": "1a237c0277248a51abb5b7139b922edfc0716b5f",
+      "uncommitted_code": true,
+      "source_sha256": {
+        "main.py": "6d07cacb5220fb28f64806625d1377f4d5e935550a9db0ae2fb5c414cded9846",
+        "main_regression.py": "980662feac7df77d0f6ba7a7cb5ede83bd8f9d6c8147cecb82bd5fcf59cbea00",
+        "src/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "src/artifacts.py": "1f5449310754b22e2ce04c4a623d4e05c61cd9125018b2d9edc7e884d7ae87ab",
+        "src/cleaning.py": "880305ba97c50b59aa7c4647ed6084a61414dbcac5955a78f3a8e8ef5517ea50",
+        "src/client.py": "1ce3014743285f7d6e040eb637575ef1dac8e2af504155ac501bfa65c40eff62",
+        "src/data.py": "851d60f16337f3590807666fcec2c4cd1d470b3eb7d95f5303403b315d1274b5",
+        "src/data_diagnostics.py": "ed6ddd24dd6d9244e70f996df44d2bc69fa586f60dbf63b1fac656fe84cb1da7",
+        "src/evaluate.py": "2479a42a25434f8c53daec3887aa7505860e86be505ecbf3144036ee47a6e7d2",
+        "src/evaluate_regression.py": "c11b233aae51746844b2cadb74d02f2c022970826a9b5226f91adacfc71ee784",
+        "src/explain.py": "09676d6c1ef23b6df6f68819f6d519870ae4ffa5e19a5c6a470f09a4a50315d8",
+        "src/model.py": "853df90f19b9fc16587a31717f831b9bb643073ec6efb88bb576ae3ffcfe67d7",
+        "src/plots.py": "43045859e46fe73f78b08596edc17f7de0795bdb4826c326fc5127c0bcce0d60",
+        "src/preprocessing.py": "76d41723141d11c6f2939c09bcd6ae61fb94a023e72f2e92feebba3fa6c504c2",
+        "src/results.py": "36f28155fe4c8bdf7eb7eea0821afa1f586e17e68cc8a19aaa2589b9de1dd5e3",
+        "src/tuning.py": "778198510e9fbef78e49e80d04ed2c01c0a6442e6634f4c00720014a35f2456a",
+        "src/tuning_regression.py": "815d6fd447ee4cba35708e7ab188641d2ef79ba2e062803d730bfb5880883515",
+        "src/validation.py": "2f1446cce161a007ea9301f71b3b38a205b77ebf02c5714eb44682040efef6d4"
+      }
+    },
+    "tuned_params": {
+      "model__alpha": 10.933159387672088
+    },
+    "scoreboard": {
+      "run": "20261217_141607",
+      "data": "data/train.csv",
+      "model": "ridge",
+      "tuned": true,
+      "spend_recovery": "training_window",
+      "gap_rows_as_history": false,
+      "log_target": false,
+      "scaler": "robust",
+      "imputer": "median",
+      "feature_selection": "off",
+      "params": "{'alpha': 1.0}",
+      "tuned_params": "{'model__alpha': 10.933159387672088}",
+      "metric": "rmse",
+      "mean": 2131.728961775864,
+      "std": 63.97191589447054,
+      "rmse": 2131.728961775864,
+      "mae": 1242.8545579067975,
+      "r2": 0.5050524613382538,
+      "spend_log_cap": false,
+      "engineered": "gap_ratio,tax_rate,island_missing,past_repeat_rate",
+      "untuned": 2126.5399842255447,
+      "floor": 3068.592182767173,
+      "rule": 2155.477440567474,
+      "fold_1": 2064.1168046529942,
+      "fold_2": 2191.3003887747545,
+      "fold_3": 2139.769691899842
+    },
+    "files": {
+      "regression.joblib": "9144ba46d59351b8fcad637fe1b9f86e1edd642509679fff72e7197cfce5ff2e"
+    }
+  },
+  "classification": {
+    "task": "classification",
+    "run": "20261217_141607",
+    "model": "random_forest",
+    "metric": "f1",
+    "mean": 0.7648127904377632,
+    "std": 0.025622476710069637,
+    "metrics": {
+      "accuracy": {
+        "mean": 0.6963289749300733,
+        "std": 0.0376009105642382
+      },
+      "balanced_accuracy": {
+        "mean": 0.6768714701433022,
+        "std": 0.02644226843096968
+      },
+      "precision": {
+        "mean": 0.6765562736998801,
+        "std": 0.06965806417690695
+      },
+      "recall": {
+        "mean": 0.8890748640596929,
+        "std": 0.06048185568254479
+      },
+      "f1": {
+        "mean": 0.7648127904377632,
+        "std": 0.025622476710069637
+      },
+      "fbeta_2": {
+        "mean": 0.8334931093830634,
+        "std": 0.020877664901551733
+      },
+      "roc_auc": {
+        "mean": 0.8182319893560067,
+        "std": 0.008951907585087491
+      },
+      "average_precision": {
+        "mean": 0.8612204855745506,
+        "std": 0.009858111283854724
+      }
+    },
+    "threshold": 0.42,
+    "features": [
+      "Total a Pagar",
+      "Total Desc_ Linha",
+      "days_since_previous_purchase",
+      "customer_tenure_days",
+      "prior_purchase_count",
+      "prior_total_spend",
+      "prior_mean_purchase_value",
+      "prior_std_purchase_value",
+      "prior_min_purchase_value",
+      "prior_max_purchase_value",
+      "prior_mean_gap_days",
+      "prior_std_gap_days",
+      "purchase_count_30d",
+      "spend_30d",
+      "purchase_count_90d",
+      "spend_90d",
+      "purchase_count_180d",
+      "spend_180d",
+      "purchase_count_365d",
+      "spend_365d",
+      "gap_ratio",
+      "tax_rate",
+      "island_missing",
+      "past_repeat_rate",
+      "alignment",
+      "peak_distance",
+      "cost_fraction",
+      "payment_type",
+      "salesperson",
+      "commercial_zone",
+      "transport_method",
+      "warehouse",
+      "document_series",
+      "purchase_weekday",
+      "purchase_month_category"
+    ],
+    "config": {
+      "data": {
+        "train_path": "data/train.csv",
+        "test_path": "data/test.csv",
+        "customers_path": "data/clientes.csv",
+        "id_column": "ID",
+        "customer_column": "customer_id",
+        "date_column": "purchase_date",
+        "target": "repeat_purchase_90d",
+        "never_features": [
+          "ID",
+          "customer_id",
+          "purchase_date",
+          "spend_next_90d"
+        ]
+      },
+      "cv": {
+        "n_splits": 3,
+        "initial_train_fraction": 0.6,
+        "label_horizon_days": 90,
+        "gap_rows_as_history": false,
+        "metrics": [
+          "accuracy",
+          "balanced_accuracy",
+          "precision",
+          "recall",
+          "f1",
+          "fbeta_2",
+          "roc_auc",
+          "average_precision"
+        ],
+        "selection_metric": "f1",
+        "imputation_strategies": [
+          "median",
+          "mean",
+          "knn",
+          "iterative",
+          "random_forest"
+        ]
+      },
+      "threshold": {
+        "optimize": true,
+        "choose_on": "all",
+        "default": 0.5,
+        "grid": {
+          "low": 0.05,
+          "high": 0.95,
+          "step": 0.01
+        }
+      },
+      "preprocessing": {
+        "numeric_features": [
+          "Total a Pagar",
+          "Total Desc_ Linha",
+          "days_since_previous_purchase",
+          "customer_tenure_days",
+          "prior_purchase_count",
+          "prior_total_spend",
+          "prior_mean_purchase_value",
+          "prior_std_purchase_value",
+          "prior_min_purchase_value",
+          "prior_max_purchase_value",
+          "prior_mean_gap_days",
+          "prior_std_gap_days",
+          "purchase_count_30d",
+          "spend_30d",
+          "purchase_count_90d",
+          "spend_90d",
+          "purchase_count_180d",
+          "spend_180d",
+          "purchase_count_365d",
+          "spend_365d"
+        ],
+        "engineered_features": [
+          "gap_ratio",
+          "tax_rate",
+          "island_missing",
+          "past_repeat_rate",
+          "alignment",
+          "peak_distance",
+          "cost_fraction"
+        ],
+        "past_repeat_smoothing": 5,
+        "categorical_features": [
+          "payment_type",
+          "salesperson",
+          "commercial_zone",
+          "transport_method",
+          "warehouse",
+          "document_series",
+          "purchase_weekday",
+          "purchase_month_category"
+        ],
+        "drop_correlated": [
+          "spend_30d"
+        ],
+        "log1p_columns": [
+          "Total a Pagar",
+          "Total Desc_ Linha",
+          "days_since_previous_purchase",
+          "prior_purchase_count",
+          "prior_total_spend",
+          "prior_mean_purchase_value",
+          "prior_std_purchase_value",
+          "prior_min_purchase_value",
+          "prior_max_purchase_value",
+          "prior_mean_gap_days",
+          "prior_std_gap_days",
+          "purchase_count_30d",
+          "spend_30d",
+          "purchase_count_90d",
+          "spend_90d",
+          "purchase_count_180d",
+          "spend_180d",
+          "purchase_count_365d",
+          "spend_365d",
+          "gap_ratio"
+        ],
+        "cap_quantiles": [
+          null,
+          0.99
+        ],
+        "cap_columns": [
+          "Total a Pagar",
+          "Total Desc_ Linha",
+          "prior_total_spend",
+          "prior_mean_purchase_value",
+          "prior_std_purchase_value",
+          "prior_min_purchase_value",
+          "prior_max_purchase_value",
+          "spend_90d",
+          "spend_180d",
+          "spend_365d"
+        ],
+        "scaler": "robust",
+        "min_frequency": 20,
+        "encoder": "onehot_target",
+        "target_encoder_min_levels": 20,
+        "encoder_random_state": 42,
+        "add_indicator": false,
+        "no_history_days": 4000,
+        "no_history_ratio": 10,
+        "imputation": {
+          "numeric_strategy": "median",
+          "n_neighbors": 5,
+          "max_iter": 10,
+          "n_estimators": 50,
+          "random_state": 42
+        },
+        "anomaly": {
+          "method": "none",
+          "n_neighbors": 20,
+          "random_state": 42
+        }
+      },
+      "feature_selection": {
+        "enabled": false,
+        "method": "probe",
+        "voters": [
+          "f_test",
+          "mutual_info",
+          "random_forest",
+          "rfe"
+        ],
+        "min_votes": 2,
+        "random_state": 42,
+        "lasso_alpha": 0.01,
+        "search_space": {
+          "select__min_votes": {
+            "type": "int",
+            "low": 1,
+            "high": 3
+          }
+        },
+        "probe": {
+          "column": "random_noise",
+          "n_repeats": 10,
+          "min_wins": null,
+          "holdout_fraction": 0.25,
+          "group_categoricals": true,
+          "forest_params": {
+            "n_estimators": 200,
+            "min_samples_leaf": 14,
+            "max_features": "sqrt",
+            "class_weight": "balanced"
+          }
+        }
+      },
+      "model": {
+        "type": "random_forest",
+        "params": {
+          "n_estimators": 200,
+          "max_depth": 19,
+          "min_samples_leaf": 10,
+          "max_features": "sqrt",
+          "random_state": 42,
+          "n_jobs": 5,
+          "class_weight": "balanced"
+        }
+      },
+      "tuning": {
+        "enabled": false,
+        "n_trials": 50,
+        "n_splits": 3,
+        "random_state": 42,
+        "search_spaces": {
+          "logistic_regression": {
+            "model__C": {
+              "type": "float",
+              "low": 0.001,
+              "high": 100.0,
+              "log": true
+            },
+            "model__l1_ratio": {
+              "type": "categorical",
+              "choices": [
+                0.0,
+                1.0
+              ]
+            },
+            "model__solver": {
+              "type": "categorical",
+              "choices": [
+                "saga"
+              ]
+            }
+          },
+          "dummy": {
+            "model__strategy": {
+              "type": "categorical",
+              "choices": [
+                "most_frequent",
+                "prior",
+                "stratified"
+              ]
+            }
+          },
+          "decision_tree": {
+            "model__max_depth": {
+              "type": "int",
+              "low": 1,
+              "high": 20
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__criterion": {
+              "type": "categorical",
+              "choices": [
+                "gini",
+                "entropy"
+              ]
+            }
+          },
+          "random_forest": {
+            "model__max_depth": {
+              "type": "int",
+              "low": 2,
+              "high": 30
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__max_features": {
+              "type": "categorical",
+              "choices": [
+                "sqrt",
+                0.5,
+                1.0
+              ]
+            }
+          },
+          "oblique_random_forest": {
+            "model__estimator__tree__max_depth": {
+              "type": "int",
+              "low": 2,
+              "high": 30
+            },
+            "model__estimator__tree__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__estimator__project__n_components": {
+              "type": "int",
+              "low": 3,
+              "high": 30
+            }
+          },
+          "adaboost": {
+            "model__estimator__max_depth": {
+              "type": "int",
+              "low": 1,
+              "high": 8
+            },
+            "model__n_estimators": {
+              "type": "int",
+              "low": 25,
+              "high": 400,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 1.0,
+              "log": true
+            }
+          },
+          "gradient_boosting": {
+            "model__n_estimators": {
+              "type": "int",
+              "low": 25,
+              "high": 500,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 0.5,
+              "log": true
+            },
+            "model__max_depth": {
+              "type": "int",
+              "low": 1,
+              "high": 6
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__subsample": {
+              "type": "float",
+              "low": 0.5,
+              "high": 1.0
+            }
+          },
+          "hist_gradient_boosting": {
+            "model__max_iter": {
+              "type": "int",
+              "low": 25,
+              "high": 500,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 0.5,
+              "log": true
+            },
+            "model__max_leaf_nodes": {
+              "type": "int",
+              "low": 2,
+              "high": 63,
+              "log": true
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 5,
+              "high": 200,
+              "log": true
+            },
+            "model__l2_regularization": {
+              "type": "float",
+              "low": 1e-06,
+              "high": 10.0,
+              "log": true
+            }
+          },
+          "naive_bayes": {
+            "model__var_smoothing": {
+              "type": "float",
+              "low": 1e-12,
+              "high": 0.1,
+              "log": true
+            }
+          },
+          "xgboost": {
+            "model__n_estimators": {
+              "type": "int",
+              "low": 50,
+              "high": 600,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 0.3,
+              "log": true
+            },
+            "model__max_depth": {
+              "type": "int",
+              "low": 1,
+              "high": 8
+            },
+            "model__min_child_weight": {
+              "type": "float",
+              "low": 1.0,
+              "high": 50.0,
+              "log": true
+            },
+            "model__subsample": {
+              "type": "float",
+              "low": 0.5,
+              "high": 1.0
+            },
+            "model__colsample_bytree": {
+              "type": "float",
+              "low": 0.5,
+              "high": 1.0
+            },
+            "model__reg_lambda": {
+              "type": "float",
+              "low": 0.01,
+              "high": 10.0,
+              "log": true
+            },
+            "model__reg_alpha": {
+              "type": "float",
+              "low": 0.001,
+              "high": 10.0,
+              "log": true
+            },
+            "model__gamma": {
+              "type": "float",
+              "low": 0.0,
+              "high": 5.0
+            }
+          },
+          "extra_trees": {
+            "model__max_depth": {
+              "type": "int",
+              "low": 2,
+              "high": 30
+            },
+            "model__min_samples_leaf": {
+              "type": "int",
+              "low": 1,
+              "high": 200,
+              "log": true
+            },
+            "model__max_features": {
+              "type": "categorical",
+              "choices": [
+                "sqrt",
+                0.5,
+                1.0
+              ]
+            }
+          },
+          "mlp": {
+            "model__hidden_units": {
+              "type": "int",
+              "low": 8,
+              "high": 128,
+              "log": true
+            },
+            "model__n_layers": {
+              "type": "int",
+              "low": 1,
+              "high": 3
+            },
+            "model__alpha": {
+              "type": "float",
+              "low": 1e-05,
+              "high": 1.0,
+              "log": true
+            },
+            "model__learning_rate_init": {
+              "type": "float",
+              "low": 0.0001,
+              "high": 0.01,
+              "log": true
+            }
+          },
+          "catboost": {
+            "model__iterations": {
+              "type": "int",
+              "low": 100,
+              "high": 1000,
+              "log": true
+            },
+            "model__learning_rate": {
+              "type": "float",
+              "low": 0.01,
+              "high": 0.3,
+              "log": true
+            },
+            "model__depth": {
+              "type": "int",
+              "low": 3,
+              "high": 8
+            },
+            "model__l2_leaf_reg": {
+              "type": "float",
+              "low": 1.0,
+              "high": 30.0,
+              "log": true
+            }
+          }
+        }
+      },
+      "regression": {
+        "cv": {
+          "gap_rows_as_history": false
+        },
+        "preprocessing": {
+          "engineered_features": [
+            "gap_ratio",
+            "tax_rate",
+            "island_missing",
+            "past_repeat_rate"
+          ],
+          "categorical_features": [
+            "payment_type",
+            "salesperson",
+            "commercial_zone",
+            "transport_method",
+            "warehouse",
+            "document_series"
+          ],
+          "cap_quantiles": null,
+          "log1p_columns": [
+            "days_since_previous_purchase",
+            "prior_purchase_count",
+            "prior_mean_gap_days",
+            "prior_std_gap_days",
+            "purchase_count_30d",
+            "purchase_count_90d",
+            "purchase_count_180d",
+            "purchase_count_365d",
+            "gap_ratio"
+          ]
+        },
+        "log_target": false,
+        "explain": {
+          "enabled": true,
+          "scoring": "neg_root_mean_squared_error",
+          "background_rows": 200,
+          "ids": []
+        },
+        "rule": {
+          "column": "spend_365d",
+          "divisor": 4
+        },
+        "metrics": [
+          "rmse",
+          "mae",
+          "r2"
+        ],
+        "selection_metric": "rmse",
+        "model": {
+          "type": "ridge",
+          "params": {
+            "alpha": 1.0
+          }
+        },
+        "feature_selection": {
+          "enabled": false,
+          "method": "vote",
+          "min_votes": 2,
+          "random_state": 42,
+          "lasso_alpha": 0.01
+        },
+        "tuning": {
+          "enabled": true,
+          "n_trials": 50,
+          "n_splits": 3,
+          "random_state": 42,
+          "search_spaces": {
+            "ridge": {
+              "model__alpha": {
+                "type": "float",
+                "low": 0.01,
+                "high": 1000.0,
+                "log": true
+              }
+            },
+            "random_forest": {
+              "model__max_depth": {
+                "type": "int",
+                "low": 2,
+                "high": 30
+              },
+              "model__min_samples_leaf": {
+                "type": "int",
+                "low": 1,
+                "high": 200,
+                "log": true
+              },
+              "model__max_features": {
+                "type": "categorical",
+                "choices": [
+                  "sqrt",
+                  0.5,
+                  1.0
+                ]
+              }
+            },
+            "linear_regression": {},
+            "hist_gradient_boosting": {
+              "model__max_iter": {
+                "type": "int",
+                "low": 25,
+                "high": 500,
+                "log": true
+              },
+              "model__learning_rate": {
+                "type": "float",
+                "low": 0.01,
+                "high": 0.5,
+                "log": true
+              },
+              "model__max_leaf_nodes": {
+                "type": "int",
+                "low": 2,
+                "high": 63,
+                "log": true
+              },
+              "model__min_samples_leaf": {
+                "type": "int",
+                "low": 5,
+                "high": 200,
+                "log": true
+              },
+              "model__l2_regularization": {
+                "type": "float",
+                "low": 1e-06,
+                "high": 10.0,
+                "log": true
+              }
+            },
+            "xgboost": {
+              "model__n_estimators": {
+                "type": "int",
+                "low": 50,
+                "high": 600,
+                "log": true
+              },
+              "model__learning_rate": {
+                "type": "float",
+                "low": 0.01,
+                "high": 0.3,
+                "log": true
+              },
+              "model__max_depth": {
+                "type": "int",
+                "low": 1,
+                "high": 8
+              },
+              "model__min_child_weight": {
+                "type": "float",
+                "low": 1.0,
+                "high": 50.0,
+                "log": true
+              },
+              "model__subsample": {
+                "type": "float",
+                "low": 0.5,
+                "high": 1.0
+              },
+              "model__colsample_bytree": {
+                "type": "float",
+                "low": 0.5,
+                "high": 1.0
+              },
+              "model__reg_lambda": {
+                "type": "float",
+                "low": 0.01,
+                "high": 10.0,
+                "log": true
+              },
+              "model__reg_alpha": {
+                "type": "float",
+                "low": 0.001,
+                "high": 10.0,
+                "log": true
+              }
+            }
+          }
+        }
+      },
+      "explain": {
+        "enabled": true,
+        "scoring": "roc_auc",
+        "n_repeats": 5,
+        "n_rows": 300,
+        "n_background": 50,
+        "lime_num_features": 5,
+        "lime_num_samples": 5000,
+        "random_state": 42,
+        "ids": [],
+        "groups": {
+          "purchase_counts": [
+            "prior_purchase_count",
+            "purchase_count_30d",
+            "purchase_count_90d",
+            "purchase_count_180d",
+            "purchase_count_365d"
+          ],
+          "spend_history": [
+            "prior_total_spend",
+            "spend_90d",
+            "spend_180d",
+            "spend_365d"
+          ],
+          "purchase_values": [
+            "prior_mean_purchase_value",
+            "prior_std_purchase_value",
+            "prior_min_purchase_value",
+            "prior_max_purchase_value"
+          ],
+          "recency": [
+            "days_since_previous_purchase",
+            "prior_mean_gap_days",
+            "prior_std_gap_days",
+            "gap_ratio"
+          ]
+        }
+      },
+      "output": {
+        "best_dir": "models/best",
+        "regression_scoreboard": "results/runs_regression.csv",
+        "regression_results_dir": "results/regression",
+        "regression_predictions_path": "submissions/regression_predictions.csv",
+        "results_dir": "results",
+        "model_path": "models/model.joblib",
+        "submission_path": "submissions/ATI_Group_05_Version13.csv",
+        "scoreboard": "results/runs.csv"
+      },
+      "client": {
+        "regression_model_path": "models/regression.joblib",
+        "spend_cut": "median",
+        "oof_path": "models/local_oof_predictions.csv"
+      }
+    },
+    "validation": {
+      "data_sha256": {
+        "train_path": "e8598a3402d81ce72966a4585dde79483be779be25542daf47d7a28fa7adc5a5",
+        "customers_path": "a2728544cd85f83859ab164199c65bc16601384f8f687e84a76d37409f255740"
+      },
+      "folds": [
+        {
+          "train": {
+            "rows": 3709,
+            "start": "2015-07-11",
+            "end": "2021-05-01",
+            "sha256": "092f5d609af5349325614c2c7db1cbad529022123f0a069f291ac732f3a9cc82"
+          },
+          "validation": {
+            "rows": 848,
+            "start": "2021-07-31",
+            "end": "2022-10-18",
+            "sha256": "cae32365404dfd0780f5f81e6ae2661c91d6e7322b04dfb5ddf0571c5903c194"
+          }
+        },
+        {
+          "train": {
+            "rows": 4586,
+            "start": "2015-07-11",
+            "end": "2022-07-23",
+            "sha256": "dfa67915e80ea65a45dcc87a9838a4b4e06ae84f2ad835c1e20d50f7e3210468"
+          },
+          "validation": {
+            "rows": 871,
+            "start": "2022-10-22",
+            "end": "2023-12-08",
+            "sha256": "f3c256214b10eca875eee86ec63b1eb11734d3bccf96a2dc301c3996ca1480d0"
+          }
+        },
+        {
+          "train": {
+            "rows": 5359,
+            "start": "2015-07-11",
+            "end": "2023-09-05",
+            "sha256": "3ae214457556b0412b4f93bf07f8fd62f36964c4752094fb6860a0ded41ae2d2"
+          },
+          "validation": {
+            "rows": 869,
+            "start": "2023-12-09",
+            "end": "2025-02-15",
+            "sha256": "05ca6837f04a90388e26a501c2a9aaa892bab7751d5eb7e516e05f8334e12b3b"
+          }
+        }
+      ],
+      "label_horizon_days": 90,
+      "gap_rows_as_history": false,
+      "protocol": "temporal-outer-mean-v1"
+    },
+    "fold_scores": [
+      {
+        "fold": 1,
+        "threshold": 0.32,
+        "train": 0.8351464435146444,
+        "validation": 0.7400177462289264,
+        "gap": 0.09512869728571804,
+        "accuracy": 0.6544811320754716,
+        "balanced_accuracy": 0.6463805627452618,
+        "precision": 0.6026011560693642,
+        "recall": 0.9586206896551724,
+        "f1": 0.7400177462289264,
+        "fbeta_2": 0.8573190789473685,
+        "roc_auc": 0.8283487796053548,
+        "average_precision": 0.853493267667166
+      },
+      {
+        "fold": 2,
+        "threshold": 0.36,
+        "train": 0.8495670995670995,
+        "validation": 0.7632311977715878,
+        "gap": 0.08633590179551176,
+        "accuracy": 0.7072330654420207,
+        "balanced_accuracy": 0.6907305673554995,
+        "precision": 0.6861435726210351,
+        "recall": 0.8598326359832636,
+        "f1": 0.7632311977715878,
+        "fbeta_2": 0.8183990442054958,
+        "roc_auc": 0.8150105933331203,
+        "average_precision": 0.8578453145451439
+      },
+      {
+        "fold": 3,
+        "threshold": 0.4,
+        "train": 0.8505037374065648,
+        "validation": 0.7911894273127753,
+        "gap": 0.05931431009378951,
+        "accuracy": 0.7272727272727273,
+        "balanced_accuracy": 0.6935032803291449,
+        "precision": 0.740924092409241,
+        "recall": 0.8487712665406427,
+        "f1": 0.7911894273127753,
+        "fbeta_2": 0.8247612049963262,
+        "roc_auc": 0.811336595129545,
+        "average_precision": 0.8723228745113415
+      }
+    ],
+    "versions": {
+      "python": "3.12.14",
+      "scikit-learn": "1.9.1",
+      "joblib": "1.6.0",
+      "pandas": "3.0.6",
+      "numpy": "2.5.4",
+      "scipy": "1.18.1",
+      "optuna": "5.0.0",
+      "xgboost": "3.4.1",
+      "lightgbm": "4.7.0",
+      "shap": "0.54.1",
+      "lime": "0.2.0.1",
+      "streamlit": "1.68.0",
+      "PyYAML": "6.0.3"
+    },
+    "git": {
+      "commit": "1a237c0277248a51abb5b7139b922edfc0716b5f",
+      "uncommitted_code": true,
+      "source_sha256": {
+        "main.py": "6d07cacb5220fb28f64806625d1377f4d5e935550a9db0ae2fb5c414cded9846",
+        "main_regression.py": "980662feac7df77d0f6ba7a7cb5ede83bd8f9d6c8147cecb82bd5fcf59cbea00",
+        "src/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "src/artifacts.py": "1f5449310754b22e2ce04c4a623d4e05c61cd9125018b2d9edc7e884d7ae87ab",
+        "src/cleaning.py": "880305ba97c50b59aa7c4647ed6084a61414dbcac5955a78f3a8e8ef5517ea50",
+        "src/client.py": "1ce3014743285f7d6e040eb637575ef1dac8e2af504155ac501bfa65c40eff62",
+        "src/data.py": "851d60f16337f3590807666fcec2c4cd1d470b3eb7d95f5303403b315d1274b5",
+        "src/data_diagnostics.py": "ed6ddd24dd6d9244e70f996df44d2bc69fa586f60dbf63b1fac656fe84cb1da7",
+        "src/evaluate.py": "2479a42a25434f8c53daec3887aa7505860e86be505ecbf3144036ee47a6e7d2",
+        "src/evaluate_regression.py": "c11b233aae51746844b2cadb74d02f2c022970826a9b5226f91adacfc71ee784",
+        "src/explain.py": "09676d6c1ef23b6df6f68819f6d519870ae4ffa5e19a5c6a470f09a4a50315d8",
+        "src/model.py": "853df90f19b9fc16587a31717f831b9bb643073ec6efb88bb576ae3ffcfe67d7",
+        "src/plots.py": "43045859e46fe73f78b08596edc17f7de0795bdb4826c326fc5127c0bcce0d60",
+        "src/preprocessing.py": "76d41723141d11c6f2939c09bcd6ae61fb94a023e72f2e92feebba3fa6c504c2",
+        "src/results.py": "36f28155fe4c8bdf7eb7eea0821afa1f586e17e68cc8a19aaa2589b9de1dd5e3",
+        "src/tuning.py": "778198510e9fbef78e49e80d04ed2c01c0a6442e6634f4c00720014a35f2456a",
+        "src/tuning_regression.py": "815d6fd447ee4cba35708e7ab188641d2ef79ba2e062803d730bfb5880883515",
+        "src/validation.py": "2f1446cce161a007ea9301f71b3b38a205b77ebf02c5714eb44682040efef6d4"
+      }
+    },
+    "tuned_params": {},
+    "scoreboard": {
+      "run": "20261217_141607",
+      "data": "data/train.csv",
+      "model": "random_forest",
+      "tuned": false,
+      "scaler": "robust",
+      "imputer": "median",
+      "feature_selection": "off",
+      "params": "{'n_estimators': 200, 'max_depth': 19, 'min_samples_leaf': 10, 'max_features': 'sqrt', 'random_state': 42, 'n_jobs': 5, 'class_weight': 'balanced'}",
+      "tuned_params": "",
+      "threshold": 0.42,
+      "threshold_rule": "all",
+      "metric": "f1",
+      "mean": 0.7648127904377632,
+      "std": 0.025622476710069637,
+      "untuned": 0.7648127904377632,
+      "floor": 0.7145222401789009,
+      "fold_1": 0.7400177462289264,
+      "fold_2": 0.7632311977715878,
+      "fold_3": 0.7911894273127753
+    },
+    "files": {
+      "model.joblib": "20d9c2145edb5d2e682075a3281c9dcca015410fcd899a4e39b379179e3bad57",
+      "oof_predictions.csv": "6c998e725609cf1a17bc8e48175658203fb48e7a46cb8ad7967efbb438a9c0a0"
+    }
+  }
+}

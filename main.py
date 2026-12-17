@@ -15,11 +15,11 @@ Then `python predict.py` writes the Kaggle submission without retraining.
 """
 import os
 import shutil
-import sys
+from copy import deepcopy
 import tempfile
 from datetime import datetime
 
-import joblib
+from src.artifacts import check_outputs, run_metadata, save_model, training_args
 import pandas as pd
 import yaml
 
@@ -51,9 +51,12 @@ def model_features(config):
     return features
 
 
-def main():
-    config_path = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
+def main(argv=None):
+    args = training_args(argv)
+    config_path = args.config
     config = load_config(config_path)
+    check_outputs(config)
+    original = deepcopy(config)
     # The probe selector compares every variable with random_noise, so that column must reach it
     # (the selector drops it again). With any other setting random_noise stays out of the model.
     config["preprocessing"] = with_probe(config["preprocessing"], config.get("feature_selection"))
@@ -65,7 +68,7 @@ def main():
     features = model_features(config)
     cv_config, threshold_config = config["cv"], config.get("threshold", {})
     rule = threshold_rule(threshold_config)      # "all" / "last" (threshold.choose_on) or "fixed"
-    metrics, selection_metric = cv_config["metrics"], cv_config["selection_metric"]
+    metrics, selection_metric = list(dict.fromkeys([*cv_config["metrics"], "f1"])), cv_config["selection_metric"]
     selection_config = config.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
     tuning_config = config.get("tuning") or {}
@@ -244,17 +247,20 @@ def main():
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
     # background: 200 cleaned training rows, what "an average purchase" is for the app's SHAP and LIME
     background = X_all.sample(min(200, len(X_all)), random_state=0)
-    joblib.dump({"pipeline": pipeline, "threshold": threshold, "features": features, "run": run,
-                 "background": background}, model_path)
+    meta = run_metadata("classification", original, raw, folds, final_scores, row, features,
+                        study.best_params if tuning_enabled else {})
+    bundle = {"pipeline": pipeline, "threshold": threshold, "features": features, "run": run,
+              "background": background, "metadata": meta}
 
     # Reuse the probabilities evaluated above, including the outer folds for tuned models.
     oof_path = (config.get("client") or {}).get("oof_path")
-    if oof_path:
-        save_oof(oof_path, run, raw, folds, oof_proba)
-        print(f"Validation predictions for the app: {oof_path}")
+    oof = None
+    if oof_path or args.save_best:
+        oof = save_oof(oof_path, run, raw, folds, oof_proba)
+    save_model(args, config, model_path, bundle, oof)
 
     print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix): {path}"
-          f"\nModel saved for predict.py: {model_path}\nKaggle submission: python predict.py")
+          f"\nLocal model: {model_path}\nOfficial predictions: python predict.py")
 
 
 if __name__ == "__main__":

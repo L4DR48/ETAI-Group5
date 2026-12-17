@@ -19,6 +19,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from src.artifacts import load_official
 from src.cleaning import SPEND, TARGET, clean_transactions, predictors
 from src.data import CATEGORICALS, _prepare_history, _window_history, add_candidate_features, past_repeat_features
 from src.validation import prepare_raw, spend_targets
@@ -78,26 +79,37 @@ def load_oof(path, run):
     return table
 
 
-def load_artifacts(config):
-    """Everything a prediction needs: the classification model saved by main.py, the regression
-    model if it exists yet (client.regression_model_path), train.csv (history and labels),
-    clientes.csv, and the segment cuts. Loaded once by the app (st.cache_resource)."""
+def settings(bundle, config):
+    """Use the training run's feature settings even after local experiments."""
+    saved = bundle.get("metadata", {}).get("config", config)
+    reg = saved.get("regression", {}) if "log_target" in bundle else {}
+    cv = {**saved["cv"], **(reg.get("cv") or {})}
+    prep = {**saved["preprocessing"], **(reg.get("preprocessing") or {})}
+    return cv["label_horizon_days"], prep.get("past_repeat_smoothing", 5)
+
+
+def load_artifacts(config, *, local=False):
+    """Default to the reviewed models. Never substitute an experiment silently."""
     client = config.get("client") or {}
-    bundle = joblib.load(config["output"]["model_path"])
-    path = client.get("regression_model_path")
-    regression = joblib.load(path) if path and os.path.exists(path) else None   # not saved yet: no spend
+    if local:
+        bundle = joblib.load(config["output"]["model_path"])
+        path = client.get("regression_model_path")
+        regression = joblib.load(path) if path and os.path.exists(path) else None
+        oof_path = client.get("oof_path")
+    else:
+        bundle, regression, oof_path = load_official(config)
+    horizon, smoothing = settings(bundle, config)
+    spend_settings = settings(regression, config) if regression else None
     history = pd.read_csv(config["data"]["train_path"])
     artifacts = {
         "bundle": bundle, "regression": regression, "history": history,
         "customers": pd.read_csv(config["data"]["customers_path"]),
-        "columns": [col for col in history.columns if col not in (TARGET, SPEND)],   # the test.csv columns
-        "horizon": config["cv"]["label_horizon_days"],
-        "smoothing": config["preprocessing"].get("past_repeat_smoothing", 5),
+        "columns": [col for col in history.columns if col not in (TARGET, SPEND)],
+        "horizon": horizon, "smoothing": smoothing, "spend_settings": spend_settings,
     }
-    # Out-of-fold predictions (scripts/make_oof.py): honest probabilities for the relative position,
-    # the calibration chart and the campaign planner. None until the script has been run.
-    oof_path = client.get("oof_path", "models/oof_predictions.csv")
     artifacts["oof"] = load_oof(oof_path, bundle.get("run"))
+    if not local and artifacts["oof"] is None:
+        raise ValueError("Restore the official validation CSV and classifier from the same commit.")
     artifacts["cuts"] = {"probability": bundle["threshold"],
                          "spend": spend_cut(history, client.get("spend_cut", "median")) if regression else None}
     return artifacts
@@ -213,7 +225,7 @@ def predict_spend(new, artifacts, edits=None):
     if regression is None:
         return None
     X = model_inputs(new, artifacts["history"], artifacts["customers"], regression["features"],
-                     artifacts["horizon"], artifacts["smoothing"], edits)
+                     *artifacts["spend_settings"], edits)
     spend = regression["pipeline"].predict(X)
     spend = np.expm1(spend) if regression.get("log_target") else spend
     return np.clip(spend, 0, None)                         # a spend is never negative
@@ -568,8 +580,8 @@ def explain_purchase(row, artifacts, model="repeat", edits=None):
     if bundle is None:
         return None
     new = pd.DataFrame([row])
-    X = model_inputs(new, artifacts["history"], artifacts["customers"], bundle["features"],
-                     artifacts["horizon"], artifacts["smoothing"], edits)
+    params = (artifacts["horizon"], artifacts["smoothing"]) if model == "repeat" else artifacts["spend_settings"]
+    X = model_inputs(new, artifacts["history"], artifacts["customers"], bundle["features"], *params, edits)
     background = bundle.get("background")
     try:
         contributions = explain.shap_contributions(bundle["pipeline"], X, background)

@@ -18,6 +18,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import yaml
 
+from src.artifacts import FILES, MANIFEST, OOF, best_dir
 from src.client import (ACTIONS, EDITABLE_HISTORY, HISTORY_COLUMNS, NOT_IN_CUSTOMERS, NOT_RECORDED, add_profiles, at_risk_customers,
                         calibration_table, campaign, campaign_list, category_levels, category_name, check_history,
                         compare_to_train, customer_profiles, customer_purchases, explain_purchase, group_outcomes,
@@ -46,7 +47,7 @@ MISSING = "(not recorded)"                       # a category left empty (shown 
 SHARES = [10, 20, 30]                            # campaign planner shortcuts (%)
 MIN_GROUP = 30                                   # Customers page: groups with fewer purchases are greyed out
 NO_VALIDATION = ("This needs the validation data of the model in use. Ask the project team to refresh it "
-                 "(`python main.py`, or `python scripts/make_oof.py` for a fixed model).")
+                 "by restoring the official classifier and validation file from the same commit.")
 
 # What each model input is called on the screens, in three groups (About the model)
 FEATURE_GROUPS = {
@@ -79,16 +80,15 @@ LABELS = {col: label for group in FEATURE_GROUPS.values() for col, label in grou
 
 @st.cache_resource(show_spinner="Loading the models…")
 def cached_artifacts(config, file_versions):
-    # The cache key changes after retraining or regenerating the calibration file.
+    # Refresh the cache when the team updates either official model.
     return load_artifacts(config)
 
 
 def get_artifacts():
     with open("config.yaml", encoding="utf-8") as f:
         config = yaml.safe_load(f)
-    client = config.get("client") or {}
-    paths = (config["output"]["model_path"], client.get("regression_model_path"),
-             client.get("oof_path", "models/oof_predictions.csv"))
+    paths = [best_dir(config) / name for name in (*FILES.values(), MANIFEST, OOF)]
+    paths.extend(config["data"][key] for key in ("train_path", "customers_path"))
     versions = tuple(os.stat(p).st_mtime_ns if p and os.path.isfile(p) else None for p in paths)
     return config, cached_artifacts(config, versions)
 
@@ -116,19 +116,23 @@ def purchase_detail(record, run, spend_run):
     return result | {"explanation": explain_purchase(result["row"], artifacts)}
 
 
-def model_info():
-    """The validation scores of the saved model's run (results/runs.csv), or None if it isn't there."""
+def model_info(bundle):
+    """Display scores from the saved model even without a local scoreboard."""
+    meta = bundle["metadata"]
+    info = dict(meta["scoreboard"], mean=meta["mean"], std=meta["std"])
+    if info["std"] is None:
+        info["std"] = np.nan
+    for i, fold in enumerate(meta["fold_scores"], 1):
+        info[f"fold_{i}"] = fold["f1"]
+    return info
+
+
+try:
     config, artifacts = get_artifacts()
-    path = config["output"].get("scoreboard", "results/runs.csv")
-    if not os.path.exists(path):
-        return None
-    runs = pd.read_csv(path, dtype={"run": str})
-    row = runs[runs["run"] == str(artifacts["bundle"].get("run"))]
-    return None if row.empty else row.iloc[-1].to_dict()
-
-
-config, artifacts = get_artifacts()
-history, regression, info = artifacts["history"], artifacts["regression"], model_info()
+except (OSError, ValueError, ImportError) as exc:
+    st.error(str(exc))
+    st.stop()
+history, regression, info = artifacts["history"], artifacts["regression"], model_info(artifacts["bundle"])
 RUNS = (artifacts["bundle"].get("run"), (regression or {}).get("run"))
 
 
@@ -486,7 +490,7 @@ def explanation_tab(result):
                    else explain_purchase(row, artifacts, model="spend", edits=result["edits"]))
     if explanation is None:
         trainer = "main_regression.py" if which == "Spend model" else "main.py"
-        st.info(f"No explanation for this model yet. Ask the project team to run `python {trainer}`.",
+        st.info(f"No explanation for this model yet. Ask the team to check the official model from {trainer}.",
                 icon=":material/info:")
     else:
         with st.container(border=True):
@@ -515,7 +519,7 @@ def explanation_tab(result):
                 if r2 < 0.3:
                     st.warning("The local rules fit this purchase poorly (R² below 0.3): read them with care.")
         elif which == "Spend model":
-            st.caption("The local rules (LIME) need the spend model's training sample: run `python main_regression.py`.")
+            st.caption("The local rules (LIME) need the spend model's training sample. Check the official regression model.")
     with st.container(border=True):
         st.markdown("**How this customer compares**")
         percentiles = compare_to_train(row | result["history_values"], history, COMPARE_COLUMNS)

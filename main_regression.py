@@ -7,11 +7,11 @@ Run with:
 
 import os
 import shutil
-import sys
+from copy import deepcopy
 import tempfile
 from datetime import datetime
 
-import joblib
+from src.artifacts import check_outputs, run_metadata, save_model, training_args
 
 from main import load_config, model_features
 from src.cleaning import predictors
@@ -41,9 +41,12 @@ def spend_log_cap(preprocessing):
     return bool(logged or capped)
 
 
-def main():
-    config_path = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
+def main(argv=None):
+    args = training_args(argv)
+    config_path = args.config
     config = load_config(config_path)
+    check_outputs(config)
+    original = deepcopy(config)
     regression = config["regression"]
     # Shared preprocessing settings, with the regression's own overrides on top
     preprocessing = {**config["preprocessing"], **(regression.get("preprocessing") or {})}
@@ -58,6 +61,7 @@ def main():
     metrics, selection_metric = regression["metrics"], regression["selection_metric"]
     if selection_metric not in metrics:
         raise ValueError(f"regression.selection_metric ({selection_metric}) must be one of regression.metrics")
+    metrics = list(dict.fromkeys([*metrics, "rmse", "mae", "r2"]))
     selection_config = regression.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
     tuning_config = regression.get("tuning") or {}
@@ -214,15 +218,15 @@ def main():
     model_path = (config.get("client") or {}).get("regression_model_path", "models/regression.joblib")
     os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
     pipeline.set_params(memory=None)                # the cache folder was deleted; the saved model doesn't need it
-    joblib.dump({"pipeline": pipeline, "features": features, "log_target": log_target, "run": run,
-                 "background": background,
-                 "metrics": {"RMSE": float(final_scores["rmse"].mean()) if "rmse" in final_scores else None,
-                             "MAE": float(final_scores["mae"].mean()) if "mae" in final_scores else None,
-                             "R2": float(final_scores["r2"].mean()) if "r2" in final_scores else None}},
-                model_path)
+    meta = run_metadata("regression", original, raw, folds, final_scores, row, features,
+                        study.best_params if tuning_enabled else {})
+    bundle = {"pipeline": pipeline, "features": features, "log_target": log_target,
+              "run": run, "metadata": meta, "background": background,
+              "metrics": {key.upper(): value["mean"] for key, value in meta["metrics"].items()}}
+    save_model(args, config, model_path, bundle)
 
     print(f"\n{refit}\nFull report (per-fold tables, tuning, errors by spend): {path}"
-          f"\nModel saved for the client interface: {model_path}")
+          f"\nLocal regression model: {model_path}")
 
     # Explanations last: the model and the report are already saved, so a failure here costs neither.
     # Explained: test.csv purchases, which the final model never trained on, cleaned the way predict.py

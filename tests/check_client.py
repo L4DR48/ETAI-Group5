@@ -1,5 +1,5 @@
 """Checks for the client interface (src/client.py and app.py). Run from the repo root:
-python tests/check_client.py      (needs models/model.joblib from main.py; never runs main.py)
+python tests/check_client.py      (needs models/best/model.joblib; never runs main.py)
 
 a) history_features rebuilds the history columns of every train.csv purchase from the earlier ones
    (compared with train.csv and with train.csv after the repairs of notebook 01).
@@ -17,7 +17,7 @@ g) the short category names ("Payment 7") are only shown: the form sends the ori
 h) the editable history, left as it is (or typed back to its own values), changes nothing: predict.py's
    probability, in src/client.py and in the app.
 i) the relative position ("more likely to return than X%") rises with the probability and uses only
-   models/oof_predictions.csv (scripts/make_oof.py).
+   models/best/oof_predictions.csv.
 j) editing the history moves the prediction the expected way (more recent purchases -> higher probability),
    and a history that doesn't fit together is rejected (client and app).
 k) the campaign uses each customer's latest purchase, a single contact per customer and
@@ -288,11 +288,11 @@ print(f"   app, customer {UNLIKELY} not edited: {shown} matches predict.py | "
 
 print("\ni) relative position: from the out-of-fold predictions only")
 oof = artifacts["oof"]
-assert oof is not None, "Generate matching validation predictions with main.py or scripts/make_oof.py"
+assert oof is not None, "Restore the matching official validation predictions"
 assert oof["model_run"].eq(str(bundle["run"])).all()
 grid = np.linspace(0, 1, 201)
 positions = [relative_position(p, oof) for p in grid]
-own = pd.read_csv(ROOT / config["client"]["oof_path"])
+own = pd.read_csv(ROOT / config["output"]["best_dir"] / "oof_predictions.csv")
 assert np.all(np.diff(positions) >= 0)
 print(f"   {len(oof)} out-of-fold rows (folds {', '.join(str(f) for f in sorted(oof['fold'].unique()))}) | rises with the probability over 201 "
       f"values from 0 to 1: {bool(np.all(np.diff(positions) >= 0))} | 0 -> {positions[0]:.0f}%, 1 -> {positions[-1]:.0f}%")

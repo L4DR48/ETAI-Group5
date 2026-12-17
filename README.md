@@ -32,40 +32,83 @@ pip install -r requirements.txt
 
 Once the environment is active you'll see `(venv)` at the start of your prompt. To leave it later, run `deactivate` (same command on every OS).
 
-### Every time after the first
+## Using the shared models
 
-Creating the environment and installing packages only needs to happen once, ever. Every other time you sit down to work -- a new terminal window, the next practical class, tomorrow -- you don't repeat any of the steps above. From the project's root folder, you just need to:
+Use Python 3.12 and activate the environment above from the project root. With the
+four files in `models/best/`, a fresh checkout can predict without training.
 
-**macOS / Linux**
 ```bash
-source venv/bin/activate
-python main.py
+python predict.py
+python predict_regression.py
+python -m streamlit run app.py
 ```
 
-**Windows**
-```powershell
-venv\Scripts\activate
-python main.py
-```
+The first command writes the configured Kaggle submission. The second uses its
+positive rows to write spend predictions. The app reads both official models.
+Only load trusted joblib files from the team. If files are missing, mixed between
+runs or incompatible with the installed scikit-learn, restore the complete folder
+from one reviewed commit and use the recorded environment. If the team has never
+published a model, initialise it with the promotion commands below.
 
-That's it -- activate, then run. If you don't see `(venv)` at the start of your prompt, the environment isn't active and `python main.py` may use the wrong Python (or fail to find a package) entirely.
+## Training and reviewing a candidate
+
+| Command | Effect |
+| --- | --- |
+| `python main.py` | Train the local classifier and save its validation probabilities. |
+| `python main_regression.py` | Train the local spend model. |
+| `python predict.py --local` | Score the test purchases with the local classifier into `submissions/local_predictions.csv`. |
+| `python predict_regression.py --local` | Use that file and the local models to write `submissions/local_predictions_regression.csv`. |
+| `python main.py --save-best` | Train and offer the classifier for official use. Higher mean temporal F1 wins. |
+| `python main_regression.py --save-best` | Train and offer the regressor. Lower mean temporal RMSE wins. |
+
+Both training commands still accept a positional YAML path, for example
+`python main.py config.yaml --save-best`. The first accepted run establishes the
+baseline for its task. Later runs must strictly improve it. Equal or worse scores
+leave the official files unchanged. Compare scores before rounding. Experiments
+without the flag never update the shared models. A local leaderboard win alone
+does not publish a model.
+
+For each task we compare the training and customer file hashes, the date ranges,
+IDs and labels of each training and validation window, the label horizon and the
+history policy. CSV hashes ignore Windows versus Unix line endings. A change
+blocks promotion. After reviewing it with the team, use both `--save-best` and
+`--replace-incompatible` on the training command to establish a new baseline.
+This cannot force a worse score through on comparable folds. If the input data
+change, rebuild both official models with the same files before using them.
+
+Review these files together before merging. The commands only change files on
+the current machine. They do not commit, push or approve a release.
+
+- `models/best/model.joblib` and `models/best/regression.joblib` contain the fitted
+  pipelines, training samples for explanations and run metadata.
+- `models/best/oof_predictions.csv` comes from the same validation run as the
+  classifier. Promoting a regressor leaves it unchanged.
+- `models/best/metadata.json` lists both runs, configurations, selected parameters,
+  features, classification threshold, fold details, mean scores and standard
+  deviations, data and file hashes, library versions and Git provenance. The
+  commit identifies the base when code changes are uncommitted. A zip without
+  Git history records a null commit. Training also records source hashes.
+
+The model files are compressed and checked against a 100 MiB limit before
+promotion. Keep local experiments out of Git. Before replacing V13 with a
+different official classifier, update `output.submission_path` to a new version
+and regenerate both prediction files. Check that the selected Kaggle file
+matches the output from a fresh checkout.
 
 ## Reproducing the V13 repurchase classifier
 
-With the environment active, run both commands from the project root.
+To reproduce the classifier locally and compare with the official output, use
 
 ```bash
 python main.py
+python predict.py --local
 python predict.py
 ```
 
-`main.py` reads `config.yaml`, evaluates the classifier, then fits it on all 6,469
-training purchases. It writes the model and its threshold to `models/model.joblib`,
-records the run in `results/runs.csv` and saves a detailed report in `results/`.
-It also writes the validation probabilities and run ID to `client.oof_path`
-(default `models/oof_predictions.csv`) using the existing time folds.
-`predict.py` loads that model and writes `submissions/ATI_Group_05_Version13.csv`.
-Change `output.submission_path` before exporting a different version.
+`main.py` evaluates the classifier and refits it on all 6,469 training purchases.
+It writes `models/model.joblib`, `models/local_oof_predictions.csv`, a scoreboard
+row in `results/runs.csv` and a report in `results/`. The last command uses the
+official classifier to write `submissions/ATI_Group_05_Version13.csv`.
 
 V13 fixes the balanced Random Forest at 200 trees, depth 19, at least 10 samples per
 leaf, square-root feature sampling and seed 42. Optuna and feature selection are off.
@@ -85,16 +128,15 @@ among 986 purchases.
 
 ## Predicting spend over the next 90 days
 
-Run these commands from the project root after fitting the classifier.
+From the project root, run these commands to evaluate the official models.
 
 ```bash
-python main_regression.py
 python predict.py
 python predict_regression.py
 python tests/check_regression.py
 ```
 
-The first command fits the configured regressor and saves `models/regression.joblib`.
+Training with `python main_regression.py` separately saves the experimental `models/regression.joblib`.
 `predict.py` writes the classification file. `predict_regression.py` reads that file
 and writes `submissions/regression_predictions.csv`, with a row for each predicted
 returner only. The `spend_next_90d` column estimates spend if the customer returns.
@@ -135,7 +177,7 @@ a sample of training returners for the app's **Explanation → Spend model** vie
 
 ## Client interface
 
-Run `python main.py` at least once to create `models/model.joblib`. The Streamlit
+The Streamlit
 app (`app.py`) shows the probability of buying again within 90 days, the decision
 and a short explanation. As in `predict.py`, each prediction uses only that
 purchase, `train.csv` and `clientes.csv`.
@@ -192,11 +234,9 @@ uses only `island_missing` from this table, so the page does not explain predict
 
 **About the model** shows the saved run's validation scores and calibration.
 The chart compares predicted and observed return rates for groups of validation
-purchases. The app hides the chart, percentiles and planner if the validation
-file is missing or belongs to a different classifier run. To restore it for a
-fixed V13 classifier, run `python scripts/make_oof.py`. For tuned models or
-feature selection, `python main.py` saves the original validation predictions
-with each new run.
+purchases. The app checks both the run ID and file integrity. Restore the official folder
+from one commit if they disagree. The optional `scripts/make_oof.py` helper
+rebuilds only a local fixed-model CSV.
 
 ## Explaining the model (class 14)
 
