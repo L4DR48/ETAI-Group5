@@ -38,21 +38,37 @@ def to_model_scale(y, log_target):
 
 
 def fallback_settings(rule, y_train):
-    """Determine the fallback settings for zero predictions based on the rule and training data."""
+    """Freeze the rule and the training-only median for one fit."""
     if rule is None:
         return None
-    return {"column": rule["column"], "divisor": rule["divisor"], "median": float(y_train.median())}
+    weight = float(rule.get("weight", 0))
+    divisor = float(rule["divisor"])
+    if not 0 <= weight <= 1:
+        raise ValueError("regression.rule.weight must be between 0 and 1.")
+    if not np.isfinite(divisor) or divisor <= 0:
+        raise ValueError("regression.rule.divisor must be positive and finite.")
+    median = float(y_train.median()) if rule.get("zero_fallback", True) else None
+    if median is None and weight == 0:
+        return None
+    return {"column": rule["column"], "divisor": divisor, "median": median, "weight": weight}
 
 
 def to_euros(prediction, log_target, X=None, fallback=None):
-    """Convert a pipeline's prediction to EUR, applying log_target and fallback if needed."""
+    """Convert to EUR, repair nonpositive forecasts, then blend only where the rule is positive."""
     prediction = np.expm1(prediction) if log_target else prediction
     spend = np.clip(prediction, 0, None)
     if fallback is None:
         return spend
     rule = X[fallback["column"]].to_numpy(dtype=float) / fallback["divisor"]
-    replacement = np.where(rule > 0, rule, fallback["median"])      # a missing value is not > 0 either
-    return np.where(spend <= 0, replacement, spend)
+    usable = np.isfinite(rule) & (rule > 0)
+    if fallback["median"] is not None:
+        replacement = np.where(usable, rule, fallback["median"])
+        spend = np.where(spend <= 0, replacement, spend)
+    # Bundles saved before the blend used the annual rule only for nonpositive predictions.
+    weight = fallback.get("weight", 0)
+    if not weight:
+        return spend
+    return np.where(usable, (1 - weight) * spend + weight * rule, spend)
 
 
 def fit_predict_folds(pipeline, folds, log_target=False, rule=None):

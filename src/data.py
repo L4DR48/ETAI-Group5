@@ -814,6 +814,19 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     out["peak_distance"] = np.cos(_cycle_angle(dates))
     out["cost_fraction"] = data["Custo"].div(net).fillna(0)
 
+    # One annual cycle, scaled by the customer's previous 365 days of spending.
+    # Keep both components so the model can learn the timing of the peak.
+    phase = 2 * np.pi * (dates.dt.dayofyear - 1) / 365.25
+    annual = data["spend_365d"]
+    out["annual_sin"] = annual * np.sin(phase)
+    out["annual_cos"] = annual * np.cos(phase)
+
+    # Compare recent spending with the amount expected at the usual basket size.
+    expected = annual * data["purchase_count_90d"] / data["purchase_count_365d"].clip(lower=1)
+    out["recent_excess"] = data["spend_90d"] - expected
+    # An extra quarter of exposure tempers very short customer histories.
+    out["historical_pace"] = data["prior_total_spend"] * 90 / (data["customer_tenure_days"] + 90)
+
     return out
 
 def load_customers(path, fields):

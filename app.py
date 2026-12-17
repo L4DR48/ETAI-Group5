@@ -11,6 +11,7 @@ The colours, font and spacing are in .streamlit/config.toml.
 import calendar
 import os
 import re
+import sys
 
 import numpy as np
 import pandas as pd
@@ -64,13 +65,17 @@ FEATURE_GROUPS = {
         "prior_max_purchase_value": "Largest past purchase (EUR)",
         **{f"{kind}_{days}d": label.format(days) for days in (30, 90, 180, 365) for kind, label in
            (("purchase_count", "Purchases in the last {} days"), ("spend", "Spend in the last {} days (EUR)"))},
-        "past_repeat_rate": "Past repeat rate"},
+        "past_repeat_rate": "Past repeat rate",
+        "recent_excess": "Recent spending above or below the usual basket value (EUR)",
+        "historical_pace": "Long-term spending pace per 90 days (EUR)"},
     "Timing": {
         "days_since_previous_purchase": "Days since the last purchase", "customer_tenure_days": "Days as a customer",
         "prior_mean_gap_days": "Usual days between purchases",
         "prior_std_gap_days": "Variation of the days between purchases",
         "gap_ratio": "Wait since the last purchase, compared with usual",
         "alignment": "Fit with the customer's usual season", "peak_distance": "Closeness to the seasonal peak",
+        "annual_sin": "Annual spend scaled by the seasonal sine",
+        "annual_cos": "Annual spend scaled by the seasonal cosine",
         "purchase_weekday": "Day of the week", "purchase_month_category": "Month"},
 }
 LABELS = {col: label for group in FEATURE_GROUPS.values() for col, label in group.items()}
@@ -79,18 +84,25 @@ LABELS = {col: label for group in FEATURE_GROUPS.values() for col, label in grou
 # --- Data, loaded once --------------------------------------------------------------------------
 
 @st.cache_resource(show_spinner="Loading the models…")
-def cached_artifacts(config, file_versions):
-    # Refresh the cache when the team updates either official model.
-    return load_artifacts(config)
+def cached_artifacts(config, file_versions, local):
+    models = load_artifacts(config, local=local)
+    if local and not models["bundle"].get("metadata"):
+        raise ValueError("This local classifier predates run metadata. Run python main.py first.")
+    return models
 
 
 def get_artifacts():
     with open("config.yaml", encoding="utf-8") as f:
         config = yaml.safe_load(f)
-    paths = [best_dir(config) / name for name in (*FILES.values(), MANIFEST, OOF)]
+    local = "--local" in sys.argv[1:]
+    if local:
+        paths = [config["output"]["model_path"], config["client"].get("regression_model_path"),
+                 config["client"].get("oof_path")]
+    else:
+        paths = [best_dir(config) / name for name in (*FILES.values(), MANIFEST, OOF)]
     paths.extend(config["data"][key] for key in ("train_path", "customers_path"))
     versions = tuple(os.stat(p).st_mtime_ns if p and os.path.isfile(p) else None for p in paths)
-    return config, cached_artifacts(config, versions)
+    return config, cached_artifacts(config, versions, local)
 
 
 @st.cache_data
@@ -195,7 +207,8 @@ def page_header(title, subtitle):
     """Title and one line of text on the left, the model in use on the right."""
     with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
         st.title(title, width="content", anchor=False)
-        with st.popover("Model in use", icon=":material/model_training:", type="tertiary"):
+        with st.popover("Local models" if "--local" in sys.argv[1:] else "Model in use",
+                        icon=":material/model_training:", type="tertiary"):
             st.markdown(f"**Repeat model:** {model_name()}")
             if info:
                 st.markdown(f"**F1 (validation):** {info['mean']:.3f} ± {info['std']:.3f}")
@@ -505,9 +518,14 @@ def explanation_tab(result):
         with st.container(border=True):
             st.markdown("**What moved the prediction**")
             if which == "Spend model":
-                st.caption(f"Effects on the {explanation['units']}, if the customer returns."
-                           + (" The estimate was negative, so the final spend is set to zero."
-                              if explanation["prediction"] < 0 else ""))
+                rule = regression.get("fallback") or {}
+                st.caption(f"SHAP and LIME explain the model estimate in {explanation['units']} "
+                           "before any spending rule or fallback.")
+                if rule.get("weight"):
+                    st.caption(f"When positive, {rule['column']} / {rule['divisor']:g} contributes "
+                               f"{rule['weight']:.0%} of the final estimate.")
+                if explanation["prediction"] <= 0 and rule.get("median") is not None:
+                    st.caption("A nonpositive estimate uses the positive spending rule or the training median.")
             chart, reasons = st.columns([3, 2], gap="medium", vertical_alignment="center")
             top = explanation["contributions"].head(8).iloc[::-1]
             fig = go.Figure(go.Waterfall(orientation="h", y=top["feature"].map(label_of), x=top["contribution"],

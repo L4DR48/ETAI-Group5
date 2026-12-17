@@ -229,7 +229,7 @@ def predict_spend(new, artifacts, edits=None):
     X = model_inputs(new, artifacts["history"], artifacts["customers"], regression["features"],
                      *artifacts["spend_settings"], edits)
     spend = regression["pipeline"].predict(X)
-    # Never negative; with a saved fallback, never 0 either (the same rule as in cross-validation)
+    # Use the policy saved with this fit, including the rule weight used in validation.
     return to_euros(spend, regression.get("log_target"), X, regression.get("fallback"))
 
 

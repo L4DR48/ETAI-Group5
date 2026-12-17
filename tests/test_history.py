@@ -7,15 +7,57 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
+from sklearn.dummy import DummyRegressor
 from sklearn.impute import SimpleImputer
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import RobustScaler
 
 from src.cleaning import SPEND, TARGET, rebuild_rolling_spend
 from src.data import mark_prior_maximum_missing, mark_rolling_spend_missing, past_repeat_features
+from src.evaluate_regression import evaluate_folds, fallback_settings, to_euros
 from src.model import MultiSelectorVote
 from src.preprocessing import NEEDS_PAST_PURCHASES, NumericPipeline, build_preprocessor, load_config
 from src.results import regression_scoreboard, regression_verdict, save_regression_run
 from src.validation import Fold, regression_folds, regression_selector_fit_params, spend_targets, time_folds
+
+
+class SpendForecastTests(unittest.TestCase):
+    def test_scoring_uses_training_median_and_the_same_weight_as_prediction(self):
+        x = pd.DataFrame({"spend_365d": [800, 0, 0]}, index=[4, 7, 9])
+        train = pd.Series([50, 70, 900], index=x.index)
+        truth = pd.Series([150, 100, 100], index=x.index)
+        rule = {"column": "spend_365d", "divisor": 4, "weight": 0.5}
+        fold = Fold(x, train, x, truth)
+        model = make_pipeline(DummyRegressor(strategy="constant", constant=100))
+        scores, oof = evaluate_folds(model, [fold], ["rmse"], "rmse", rule=rule)
+        self.assertEqual(scores.rmse.item(), 0)
+        np.testing.assert_allclose(oof, truth)
+        model = make_pipeline(DummyRegressor(strategy="constant", constant=-1))
+        _, oof = evaluate_folds(model, [fold], ["rmse"], "rmse", rule=rule)
+        np.testing.assert_allclose(oof, [200, 70, 70])
+
+    def test_blend_uses_positive_history_after_the_training_fallback(self):
+        x = pd.DataFrame({"spend_365d": [800, 800, 0, np.nan, 0, np.nan]})
+        raw = np.array([100, -10, 100, 100, -10, 0])
+        rule = {"column": "spend_365d", "divisor": 4, "weight": 0.5}
+        policy = fallback_settings(rule, pd.Series([50, 70, 900]))
+        np.testing.assert_allclose(to_euros(raw, False, x, policy), [150, 200, 100, 100, 70, 70])
+        old = {k: v for k, v in policy.items() if k != "weight"}
+        np.testing.assert_allclose(to_euros(raw, False, x, old), [100, 200, 100, 100, 70, 70])
+        np.testing.assert_allclose(to_euros(raw, False, x, dict(policy, weight=0)),
+                                   to_euros(raw, False, x, old))
+
+    def test_rule_weight_is_independent_of_fallback_and_uses_euros(self):
+        rule = {"column": "spend_365d", "divisor": 4, "weight": 0.25, "zero_fallback": False}
+        train = pd.Series([50, 70])
+        x = pd.DataFrame({"spend_365d": [800, 0]})
+        policy = fallback_settings(rule, train)
+        np.testing.assert_allclose(to_euros(np.log1p([100, 0]), True, x, policy), [125, 0])
+        for weight in [-0.1, 1.1, np.nan]:
+            with self.assertRaises(ValueError):
+                fallback_settings(dict(rule, weight=weight), train)
+        with self.assertRaises(ValueError):
+            fallback_settings(dict(rule, divisor=0), train)
 
 
 class HistoryTests(unittest.TestCase):

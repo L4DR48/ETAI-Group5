@@ -52,6 +52,7 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
         f"Run: {run}\n"
         f"Data: {config['data']['train_path']}  target={config['data']['target']}\n"
         f"Model: {model_label(config['model'])}  params={model_params_text(config['model'])}\n"
+        f"Engineered features: {config['preprocessing'].get('engineered_features') or 'none'}\n"
         f"Preprocessing: scaler={config['preprocessing']['scaler']}  "
         f"numeric imputer={config['preprocessing'].get('imputation', {}).get('numeric_strategy', 'median')}  "
         f"anomaly={config['preprocessing'].get('anomaly', {}).get('method', 'none')}\n"
@@ -93,7 +94,9 @@ def regression_scoreboard(runs, row, metrics):
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == metric)
                 & (runs["spend_recovery"] == row["spend_recovery"])
                 & (runs["gap_rows_as_history"] == row["gap_rows_as_history"])]
-    columns = ["run", "model", "tuned", "log_target", "spend_log_cap", "feature_selection", "mean", "std",
+    same = same.copy()
+    same["rule_weight"] = same["rule_weight"].fillna(0) if "rule_weight" in same else 0
+    columns = ["run", "model", "tuned", "log_target", "spend_log_cap", "feature_selection", "rule_weight", "mean", "std",
                *[name for name in metrics if name != metric], "untuned", "floor", "rule"]
     ranked = same.sort_values("mean", ascending=not higher_is_better(metric), kind="stable")
     return ranked[columns].rename(columns={"mean": metric})

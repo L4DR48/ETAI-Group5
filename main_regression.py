@@ -103,14 +103,21 @@ def main(argv=None):
 
     # Second floor: the rule "next 90 days = spend_365d / 4" (regression.rule), same folds
     rule_config = regression.get("rule") or {"column": "spend_365d", "divisor": 4}
+    spend_rule = {**rule_config, "zero_fallback": regression.get("zero_fallback", False)}
+    weight = float(rule_config.get("weight", 0))
+    if rule_config["column"] not in features:
+        raise ValueError("The regression rule column must be a model input.")
     rule_name = f"{rule_config['column']} / {rule_config['divisor']}"
     rule_table = rule_scores(folds, metrics, selection_metric, rule_config["column"], rule_config["divisor"])
     rule = rule_table["validation"].mean()
     print(f"\nBaselines for {selection_metric}   |   mean spend {floor:,.3f}{unit}   |   rule {rule_name} {rule:,.3f}{unit}")
 
-    # A predicted returner is never given 0 EUR (regression.zero_fallback); tuning scores the model alone
-    zero_rule = rule_config if regression.get("zero_fallback") else None
-    fold_scores, oof = evaluate_folds(pipeline, folds, metrics, selection_metric, log_target, zero_rule)
+    # Tune the estimator alone. Apply the fixed spending policy to each outer fold and at prediction.
+    policy = (f"Rule weight {weight:.0%} for positive {rule_name}. "
+              f"Nonpositive forecast fallback {'on' if spend_rule['zero_fallback'] else 'off'}.")
+    print(policy)
+    report += policy + "\n\n"
+    fold_scores, oof = evaluate_folds(pipeline, folds, metrics, selection_metric, log_target, spend_rule)
     untuned = fold_scores["validation"].mean()
     print(f"\nConfigured hyperparameters ({config_path})")
     print(f"  {selection_metric}: {untuned:,.3f} ± {fold_scores['validation'].std(ddof=1):,.3f}{unit}   "
@@ -140,7 +147,7 @@ def main(argv=None):
             for outer, inner in zip(folds, inner_sets, strict=True)
         ]
         final_scores, oof = nested_cross_validate(pipeline, folds, nested_inner, metrics, selection_metric,
-                                                  search_space, n_trials, tuning_seed, log_target, zero_rule)
+                                                  search_space, n_trials, tuning_seed, log_target, spend_rule)
         print(f"  {selection_metric}: {final_scores['validation'].mean():,.3f} ± "
               f"{final_scores['validation'].std(ddof=1):,.3f}{unit}   (nested validation)")
         report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
@@ -204,7 +211,8 @@ def main(argv=None):
            **{name: final_scores[name].mean() for name in metrics},
            "spend_log_cap": spend_log_cap(preprocessing),
            "engineered": ",".join(preprocessing.get("engineered_features") or []),
-           "untuned": untuned, "floor": floor, "rule": rule, "zero_fallback": zero_rule is not None,
+           "untuned": untuned, "floor": floor, "rule": rule, "zero_fallback": spend_rule["zero_fallback"],
+           "rule_weight": weight,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
     runs = save_scores(output.get("regression_scoreboard", "results/runs_regression.csv"), row)
     board = regression_scoreboard(runs, row, metrics).to_string(index=False, float_format=lambda v: f"{v:,.3f}")
@@ -223,12 +231,13 @@ def main(argv=None):
     meta = run_metadata("regression", original, raw, folds, final_scores, row, features,
                         study.best_params if tuning_enabled else {})
     bundle = {"pipeline": pipeline, "features": features, "log_target": log_target,
-              "run": run, "metadata": meta, "background": background, "fallback": fallback_settings(zero_rule, y_all),
+              "run": run, "metadata": meta, "background": background, "fallback": fallback_settings(spend_rule, y_all),
               "metrics": {key.upper(): value["mean"] for key, value in meta["metrics"].items()}}
     save_model(args, config, model_path, bundle)
 
     print(f"\n{refit}\nFull report (per-fold tables, tuning, errors by spend): {path}"
-          f"\nLocal regression model: {model_path}")
+          f"\nLocal regression model: {model_path}"
+          "\nAfter python predict.py --local, run python predict_regression.py --local.")
 
     # Explanations last: the model and the report are already saved, so a failure here costs neither.
     # Explained: test.csv purchases, which the final model never trained on, cleaned the way predict.py
@@ -243,6 +252,7 @@ def main(argv=None):
         X_test = model_inputs(load_data(config["data"]["test_path"]), load_data(config["data"]["train_path"]),
                               customers, features, cv_config["label_horizon_days"], smoothing)
         examples = choose_rows(pipeline, X_test, settings.get("ids"), seed)
+        report += "\nExplanation plots describe the estimator before any fallback or rule weighting.\n"
         report += explain_global(pipeline, X_all, folds, config, explain_dir, X_explain=X_test)
         report += explain_rows(pipeline, X_all, examples, config, explain_dir)
         path = save_regression_run(results_dir, run, config, report,

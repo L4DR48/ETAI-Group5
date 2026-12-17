@@ -261,7 +261,8 @@ def main(argv=None):
     save_model(args, config, model_path, bundle, oof)
 
     print(f"\n{refit}\nFull report (per-fold tables, tuning, confusion matrix): {path}"
-          f"\nLocal model: {model_path}\nOfficial predictions: python predict.py")
+          f"\nLocal model: {model_path}\nLocal predictions: python predict.py --local"
+          "\nOfficial predictions: python predict.py")
 
 
 if __name__ == "__main__":

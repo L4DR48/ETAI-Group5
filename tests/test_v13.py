@@ -26,6 +26,7 @@ class Version13Tests(unittest.TestCase):
             "days_since_previous_purchase": 20, "prior_mean_gap_days": 10, "prior_purchase_count": 2,
             "spend_90d": 1, "spend_180d": 2, "spend_365d": 12,
             "purchase_count_90d": 1, "purchase_count_180d": 2,
+            "purchase_count_365d": 3, "prior_total_spend": 30, "customer_tenure_days": 180,
         }, index=[12, 4, 17])
         customers = pd.DataFrame({"customer_id": [7, 8], "island": [1, 2]})
         # The second historical purchase is exactly 90 days old. Only the first counts.
@@ -42,6 +43,15 @@ class Version13Tests(unittest.TestCase):
         self.assertEqual(full.at[17, "alignment"], 0)
         np.testing.assert_allclose(full.cost_fraction, [0.25, 0, 0])
         np.testing.assert_allclose(full.spend_pace_ratio, 0.5)
+        np.testing.assert_allclose(full.recent_excess, -3)
+        np.testing.assert_allclose(full.historical_pace, 10)
+        angle = 2 * np.pi * 21 / 365.25
+        self.assertAlmostEqual(full.at[12, "annual_sin"], 12 * np.sin(angle))
+        self.assertAlmostEqual(full.at[12, "annual_cos"], 12 * np.cos(angle))
+        first = rows.iloc[[0]].assign(spend_365d=0, purchase_count_365d=0, spend_90d=0,
+                                      purchase_count_90d=0, prior_total_spend=0, customer_tenure_days=0)
+        cold = add_candidate_features(first, customers, labelled=history)
+        np.testing.assert_allclose(cold[["annual_sin", "annual_cos", "recent_excess", "historical_pace"]], 0)
 
     def test_outer_labels_do_not_select_their_own_threshold(self):
         def fold(start):

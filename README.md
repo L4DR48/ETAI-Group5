@@ -95,13 +95,51 @@ different official classifier, update `output.submission_path` to a new version
 and regenerate both prediction files. Check that the selected Kaggle file
 matches the output from a fresh checkout.
 
+## Duarte branch experiments
+
+The training defaults in `config.yaml` use the V42 Random Forest and the new Ridge
+spend forecast. Both add `annual_sin`, `annual_cos`, `recent_excess` and
+`historical_pace` to their respective reference inputs. See
+[notebook 03, Section 10](notebooks/03_feature_engineering.ipynb) for the formulas,
+the feature comparisons and the limitations of reusing the three time periods.
+
+Run both training commands once, then use the local predictions and app.
+
+```bash
+python main.py
+python main_regression.py
+python predict.py --local
+python predict_regression.py --local
+python -m streamlit run app.py -- --local
+```
+
+| Model | Validation over three periods | Output on the supplied data |
+|---|---|---|
+| V42, seed 42 | F1 **0.77039 ± 0.02619**, ROC AUC 0.81928 | Threshold 0.43, 711 of 986 purchases predicted to return |
+| Ridge with the annual rule | RMSE **€1,982.09 ± €127.61**, MAE €1,166.18, R² 0.57106 | A conditional spend estimate for each of those 711 purchases |
+
+The new Ridge uses 50 Optuna trials to choose alpha on earlier data within each
+training window. The outer folds and the saved model then apply the same spending
+policy. A nonpositive estimate first falls back to a positive `spend_365d / 4`,
+or to the training median when the rule is unavailable. For positive annual
+spending, average this corrected estimate with `spend_365d / 4`. For a zero or
+missing history, keep the corrected estimate. Set `regression.rule.weight` to
+`0` to reproduce the four-feature Ridge without the average (RMSE €2,047.75).
+The saved model retains its own rule settings. SHAP and LIME explain the
+estimator before these adjustments.
+
+The local CSVs are `submissions/local_predictions.csv` and
+`submissions/local_predictions_regression.csv`. Commands without `--local` for
+prediction and the app still use the reviewed V13 and Ridge in `models/best/`.
+The following sections describe those reference models.
+
 ## V13 repurchase classifier
 
 ### How V12 informed V13
 
 The [original V12 training report](results/run_20261214_102650.txt) records
 run `20261214_102650` on 14 December 2026. Its references to `config.yaml`
-describe the configuration at the time. The current file runs V13.
+describe the configuration at the time.
 
 **V12 model selection.** We fixed the forest at 200 trees with balanced class
 weights and seed 42. We used Optuna to maximise F1 with 100 trials per study,
@@ -128,20 +166,17 @@ of **0.42** and mean validation F1 of **0.76481 ± 0.02562**. The two versions
 differ in features, history policy and tuning procedure, so the score difference
 cannot be attributed to any one change.
 
-### Reproducing the current classifier
+### Reproducing the reviewed V13 submission
 
-To reproduce the classifier locally and compare with the official output, use
+To reproduce the shared submission from the saved classifier, run
 
 ```bash
-python main.py
-python predict.py --local
 python predict.py
 ```
 
-`main.py` evaluates the classifier and refits it on all 6,469 training purchases.
-It writes `models/model.joblib`, `models/local_oof_predictions.csv`, a scoreboard
-row in `results/runs.csv` and a report in `results/`. The last command uses the
-official classifier to write `submissions/ATI_Group_05_Version13.csv`.
+This writes `submissions/ATI_Group_05_Version13.csv`. For a V13 training run,
+remove the last four engineered features from the classification section of
+`config.yaml` and run `python main.py`. The regression feature list is separate.
 
 V13 fixes the balanced Random Forest at 200 trees, depth 19, at least 10 samples per
 leaf, square-root feature sampling and seed 42. Optuna and feature selection are off.

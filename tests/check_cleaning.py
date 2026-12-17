@@ -73,7 +73,8 @@ for name in ["train_clean", "test_clean"]:
 
 CANDIDATES = ["gap_ratio", "tax_rate", "island_missing", "spend_trend", "count_trend", "spend_pace_ratio", "purchase_month",
               "past_labels_known", "past_repeat_rate", "purchase_weekday", "purchase_month_category",
-              "alignment", "peak_distance", "cost_fraction"]
+              "alignment", "peak_distance", "cost_fraction",
+              "annual_sin", "annual_cos", "recent_excess", "historical_pace"]
 print("e) add_candidate_features adds exactly the candidate features")
 clientes = pd.read_csv("data/clientes.csv")
 for name, data, labelled in [("train", train_clean, None), ("test ", test_clean, train)]:

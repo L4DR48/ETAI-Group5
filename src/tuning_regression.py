@@ -46,17 +46,12 @@ def nested_cross_validate(pipeline, outer_folds, inner_folds, metrics: list, sel
 
 
 def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top: int = 5) -> str:
-    """Generates a text report of the tuning results.
-
-    Includes the best hyperparameters and top trials of the final study, plus the optimism check
-    (mean tuning score vs mean honest score over the outer folds).
-    """
+    """Report the inner estimator objective separately from the outer spend forecast."""
     trials = study.trials_dataframe(attrs=("number", "value", "params", "user_attrs"))
     trials = trials.rename(columns=lambda c: c.replace("params_", "").replace("user_attrs_", ""))
     trials = trials.rename(columns={"number": "trial", "value": f"mean {selection_metric}"})
     inner, outer = nested_scores["inner_best"].mean(), nested_scores["validation"].mean()
     lower_is_better = not higher_is_better(selection_metric)
-    optimism = outer - inner if lower_is_better else inner - outer
     lines = [
         f"Tuning on the whole development set ({len(study.trials)} Optuna trials, metric: {selection_metric}, "
         f"{'lower' if lower_is_better else 'higher'} is better)",
@@ -67,9 +62,8 @@ def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top
         trials.sort_values(f"mean {selection_metric}", ascending=lower_is_better).head(top)
               .to_string(index=False, float_format=lambda v: f"{v:,.3f}"),
         "",
-        "Optimism check (nested CV):",
-        f"  tuning score inside the outer folds (inner_best) mean = {inner:,.3f}",
-        f"  honest score on the outer folds (validation)     mean = {outer:,.3f}",
-        f"  signed optimism = {optimism:+,.3f} (positive when inner scores look better)",
+        f"Mean inner {selection_metric} for estimator selection = {inner:,.3f}",
+        f"Mean outer {selection_metric} for the delivered forecast = {outer:,.3f}",
+        "Only the outer scores include any configured fallback and fixed rule weight.",
     ]
     return "\n".join(lines)
