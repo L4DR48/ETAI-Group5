@@ -201,7 +201,7 @@ got worse on both. The model therefore predicts spend in EUR (`regression.log_ta
 **Coherence between the two models.** The spend model is trained only on purchases that were
 followed by another within 90 days and have a known spend (3,560 of 6,469). It predicts only
 for purchases the classifier marks as returning: `predict_regression.py` reads the
-classification file, so both files name the same rows (720 of 986 for the V13 submission).
+classification file, so the spend file has a row for exactly the purchases marked 1 (for V13, 720 of the 986 test purchases).
 A customer expected to return is never given 0 EUR. When ridge predicts 0 or less, the spend
 is `spend_365d / 4`, or the median spend of the training returners if that is also 0
 (`regression.zero_fallback`). `tests/check_regression.py` checks that the models agree.
