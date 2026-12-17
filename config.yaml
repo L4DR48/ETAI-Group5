@@ -251,6 +251,8 @@ regression:
   # Second floor next to the mean spend: "the next 90 days spend a quarter of the last 365 days", spend_365d / 4.
   # A model that does not beat this one line is not worth its complexity
   rule: {column: "spend_365d", divisor: 4}
+  # A predicted returner is never given 0 EUR: a prediction of 0 or less takes the rule above, or the median
+  zero_fallback: true
   metrics: ["rmse", "mae", "r2"]   # all but r2 in EUR
   selection_metric: "rmse"              
   model:

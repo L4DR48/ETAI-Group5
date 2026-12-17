@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from src.artifacts import load_official
+from src.evaluate_regression import to_euros
 from src.cleaning import SPEND, TARGET, clean_transactions, predictors
 from src.data import CATEGORICALS, _prepare_history, _window_history, add_candidate_features, past_repeat_features
 from src.validation import prepare_raw, spend_targets
@@ -228,8 +229,8 @@ def predict_spend(new, artifacts, edits=None):
     X = model_inputs(new, artifacts["history"], artifacts["customers"], regression["features"],
                      *artifacts["spend_settings"], edits)
     spend = regression["pipeline"].predict(X)
-    spend = np.expm1(spend) if regression.get("log_target") else spend
-    return np.clip(spend, 0, None)                         # a spend is never negative
+    # Never negative; with a saved fallback, never 0 either (the same rule as in cross-validation)
+    return to_euros(spend, regression.get("log_target"), X, regression.get("fallback"))
 
 
 def segment(probability, spend, cuts):

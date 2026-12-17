@@ -37,21 +37,34 @@ def to_model_scale(y, log_target):
     return np.log1p(y) if log_target else y
 
 
-def to_euros(prediction, log_target):
-    """A pipeline's prediction in EUR: expm1 with log_target; never below 0 (a spend is not negative)."""
+def fallback_settings(rule, y_train):
+    """Determine the fallback settings for zero predictions based on the rule and training data."""
+    if rule is None:
+        return None
+    return {"column": rule["column"], "divisor": rule["divisor"], "median": float(y_train.median())}
+
+
+def to_euros(prediction, log_target, X=None, fallback=None):
+    """Convert a pipeline's prediction to EUR, applying log_target and fallback if needed."""
     prediction = np.expm1(prediction) if log_target else prediction
-    return np.clip(prediction, 0, None)
+    spend = np.clip(prediction, 0, None)
+    if fallback is None:
+        return spend
+    rule = X[fallback["column"]].to_numpy(dtype=float) / fallback["divisor"]
+    replacement = np.where(rule > 0, rule, fallback["median"])      # a missing value is not > 0 either
+    return np.where(spend <= 0, replacement, spend)
 
 
-def fit_predict_folds(pipeline, folds, log_target=False):
+def fit_predict_folds(pipeline, folds, log_target=False, rule=None):
     """Fits a fresh copy of `pipeline` on each fold's training rows. Returns, per fold, the predicted
     spend in EUR on its training rows and on its validation rows (pandas Series by ID)."""
     predictions = []
     for fold in folds:
         params = fold.fit_params if "select" in pipeline.named_steps else {}
         model = clone(pipeline).fit(fold.X_train, to_model_scale(fold.y_train, log_target), **params)
-        predictions.append((pd.Series(to_euros(model.predict(fold.X_train), log_target), index=fold.X_train.index),
-                            pd.Series(to_euros(model.predict(fold.X_val), log_target), index=fold.X_val.index)))
+        fallback = fallback_settings(rule, fold.y_train)
+        predictions.append(tuple(pd.Series(to_euros(model.predict(X), log_target, X, fallback), index=X.index)
+                                 for X in (fold.X_train, fold.X_val)))
     return predictions
 
 
@@ -92,10 +105,9 @@ def rule_scores(folds, metrics, selection_metric, column="spend_365d", divisor=4
     return fold_table(folds, predictions, metrics, selection_metric)
 
 
-def evaluate_folds(pipeline, folds, metrics, selection_metric, log_target=False):
-    """Cross-validates `pipeline` on prepared folds. Returns (fold_scores, oof_prediction): the
-    fold_table and the predicted spend (EUR) of every validation row (Series by ID)."""
-    predictions = fit_predict_folds(pipeline, folds, log_target)
+def evaluate_folds(pipeline, folds, metrics, selection_metric, log_target=False, rule=None):
+    
+    predictions = fit_predict_folds(pipeline, folds, log_target, rule)
     oof = pd.concat([val_pred for _, val_pred in predictions])
     return fold_table(folds, predictions, metrics, selection_metric), oof
 

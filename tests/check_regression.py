@@ -24,8 +24,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))                         # so "src" and predict.py can be imported
 from predict import predict
 from src.cleaning import SPEND, TARGET
-from src.client import explain_purchase, load_artifacts, predict_batch, predict_one, regression_predictions
+from src.client import explain_purchase, load_artifacts, model_inputs, predict_batch, predict_one, regression_predictions
 from src.validation import prepare_raw, spend_targets
+from src.evaluate_regression import to_euros
 
 TOLERANCE = 1e-6                                      # EUR, see d)
 
@@ -96,7 +97,12 @@ if background is not None:
         check(f"{label} has SHAP and LIME", explanation is not None and explanation["lime"] is not None)
         if explanation is not None:
             output = explanation["base_value"] + explanation["contributions"]["contribution"].sum()
-            euros = max(0., np.expm1(output) if bundle.get("log_target") else output)
+            inputs = pd.DataFrame([result["row"]])
+            fallback = bundle.get("fallback")
+            if fallback:                                      # the rule needs its column, built as for the model
+                inputs = model_inputs(inputs, artifacts["history"], artifacts["customers"], bundle["features"],
+                                      *artifacts["spend_settings"])
+            euros = float(to_euros(np.array([output]), bundle.get("log_target"), inputs, fallback)[0])
             check(f"{label} SHAP values reconstruct spend", np.isclose(euros, result["spend"], rtol=1e-5, atol=0.01))
 
 print("\nAll checks passed." if not failures else f"\n{len(failures)} check(s) failed: {failures}")

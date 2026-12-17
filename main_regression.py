@@ -16,7 +16,7 @@ from src.artifacts import check_outputs, run_metadata, save_model, training_args
 from main import load_config, model_features
 from src.cleaning import predictors
 from src.data import load_data
-from src.evaluate_regression import (cv_report, errors_by_spend, evaluate_folds, mean_scores, rule_scores, to_model_scale,
+from src.evaluate_regression import (cv_report, errors_by_spend, evaluate_folds, fallback_settings, mean_scores, rule_scores, to_model_scale,
                                      validation_targets)
 from src.model import (build_pipeline, describe_params, model_label, model_params_text, model_search_space,
                        selection_label, selection_search_space)
@@ -108,7 +108,9 @@ def main(argv=None):
     rule = rule_table["validation"].mean()
     print(f"\nBaselines for {selection_metric}   |   mean spend {floor:,.3f}{unit}   |   rule {rule_name} {rule:,.3f}{unit}")
 
-    fold_scores, oof = evaluate_folds(pipeline, folds, metrics, selection_metric, log_target)
+    # A predicted returner is never given 0 EUR (regression.zero_fallback); tuning scores the model alone
+    zero_rule = rule_config if regression.get("zero_fallback") else None
+    fold_scores, oof = evaluate_folds(pipeline, folds, metrics, selection_metric, log_target, zero_rule)
     untuned = fold_scores["validation"].mean()
     print(f"\nConfigured hyperparameters ({config_path})")
     print(f"  {selection_metric}: {untuned:,.3f} ± {fold_scores['validation'].std(ddof=1):,.3f}{unit}   "
@@ -138,7 +140,7 @@ def main(argv=None):
             for outer, inner in zip(folds, inner_sets, strict=True)
         ]
         final_scores, oof = nested_cross_validate(pipeline, folds, nested_inner, metrics, selection_metric,
-                                                  search_space, n_trials, tuning_seed, log_target)
+                                                  search_space, n_trials, tuning_seed, log_target, zero_rule)
         print(f"  {selection_metric}: {final_scores['validation'].mean():,.3f} ± "
               f"{final_scores['validation'].std(ddof=1):,.3f}{unit}   (nested validation)")
         report += "\n\n" + cv_report(final_scores, metrics, selection_metric,
@@ -202,7 +204,7 @@ def main(argv=None):
            **{name: final_scores[name].mean() for name in metrics},
            "spend_log_cap": spend_log_cap(preprocessing),
            "engineered": ",".join(preprocessing.get("engineered_features") or []),
-           "untuned": untuned, "floor": floor, "rule": rule,
+           "untuned": untuned, "floor": floor, "rule": rule, "zero_fallback": zero_rule is not None,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
     runs = save_scores(output.get("regression_scoreboard", "results/runs_regression.csv"), row)
     board = regression_scoreboard(runs, row, metrics).to_string(index=False, float_format=lambda v: f"{v:,.3f}")
@@ -221,7 +223,7 @@ def main(argv=None):
     meta = run_metadata("regression", original, raw, folds, final_scores, row, features,
                         study.best_params if tuning_enabled else {})
     bundle = {"pipeline": pipeline, "features": features, "log_target": log_target,
-              "run": run, "metadata": meta, "background": background,
+              "run": run, "metadata": meta, "background": background, "fallback": fallback_settings(zero_rule, y_all),
               "metrics": {key.upper(): value["mean"] for key, value in meta["metrics"].items()}}
     save_model(args, config, model_path, bundle)
 

@@ -2,7 +2,7 @@ import optuna
 import pandas as pd
 from sklearn.base import clone
 
-from src.evaluate_regression import evaluate_folds, fold_table, higher_is_better, to_euros, to_model_scale
+from src.evaluate_regression import evaluate_folds, fallback_settings, fold_table, higher_is_better, to_euros, to_model_scale
 from src.tuning import pipeline_params, suggest
 
 
@@ -23,7 +23,8 @@ def tune_pipeline(pipeline, folds, selection_metric: str, search_space: dict, n_
 
 
 def nested_cross_validate(pipeline, outer_folds, inner_folds, metrics: list, selection_metric: str,
-                          search_space: dict, n_trials: int, random_state: int, log_target: bool = False):
+                          search_space: dict, n_trials: int, random_state: int, log_target: bool = False,
+                          rule=None):
     """Performs nested cross-validation for the given pipeline and folds."""
     tables, oof = [], []
     for number, (outer, inner) in enumerate(zip(outer_folds, inner_folds), start=1):
@@ -31,8 +32,9 @@ def nested_cross_validate(pipeline, outer_folds, inner_folds, metrics: list, sel
                                              random_state, log_target)
         params = outer.fit_params if "select" in best_pipeline.named_steps else {}
         best_pipeline.fit(outer.X_train, to_model_scale(outer.y_train, log_target), **params)
-        predictions = (pd.Series(to_euros(best_pipeline.predict(outer.X_train), log_target), index=outer.X_train.index),
-                       pd.Series(to_euros(best_pipeline.predict(outer.X_val), log_target), index=outer.X_val.index))
+        fallback = fallback_settings(rule, outer.y_train)
+        predictions = tuple(pd.Series(to_euros(best_pipeline.predict(X), log_target, X, fallback), index=X.index)
+                            for X in (outer.X_train, outer.X_val))
         table = fold_table([outer], [predictions], metrics, selection_metric)
         table["fold"] = number
         table["inner_best"] = study.best_value
