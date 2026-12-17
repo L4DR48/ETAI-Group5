@@ -78,7 +78,10 @@ def form_reference(app, customer_id):
     purchase = {"customer_id": customer_id, "purchase_date": FORM_DATE.isoformat(),
                 "Total a Pagar": app.number_input(key="f_total").value,
                 "Total Desc_ Linha": app.number_input(key="f_discount").value,
+                "Custo": app.number_input(key="f_cost").value,
+                "Total Liquido": app.number_input(key="f_net").value,
                 **{col: app.selectbox(key=f"f_{col}").value for col in CATEGORICALS}}
+    purchase = {key: value for key, value in purchase.items() if value is not None}
     row = complete_purchase(purchase, artifacts)
     return predict(pd.DataFrame([row]), train, customers, bundle, horizon, smoothing).iloc[0], purchase
 
@@ -193,6 +196,18 @@ if artifacts["regression"] is not None:                                  # the s
     own = test["customer_id"].eq(LIKELY).sum()
     assert own > 1 and any(f"this customer's {own} other purchases" in c.value for c in app.caption)
 print(f"   customer {LIKELY} matches predict.py at {values['Probability']}")
+assert app.number_input(key="f_cost").value is None and app.number_input(key="f_net").value is None
+app.number_input(key="f_cost").set_value(70.0)
+app.number_input(key="f_net").set_value(100.0)
+app.button(key="predict").click().run()
+assert not app.exception, app.exception
+result = app.session_state["result"]
+assert result["row"]["Custo"] == 70.0 and result["row"]["Total Liquido"] == 100.0
+assert abs(result["probability"] - form_reference(app, LIKELY)[0]["probability"]) < TOLERANCE
+app.number_input(key="f_cost").set_value(None)
+app.number_input(key="f_net").set_value(None)
+app.button(key="predict").click().run()
+assert not app.exception and abs(app.session_state["result"]["probability"] - expected) < TOLERANCE
 if artifacts["regression"] is not None:
     fill_form(app, UNLIKELY)
     app.button(key="predict").click().run()

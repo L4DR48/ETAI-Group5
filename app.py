@@ -237,6 +237,8 @@ def purchase_from_form(customer_id):
     """The purchase typed in the form. Its history is rebuilt from train.csv (src/client.py)."""
     return {"customer_id": customer_id, "purchase_date": st.session_state["f_date"].isoformat(),
             "Total a Pagar": st.session_state["f_total"], "Total Desc_ Linha": st.session_state["f_discount"],
+            **{col: st.session_state[key] for col, key in (("Custo", "f_cost"), ("Total Liquido", "f_net"))
+               if st.session_state[key] is not None},
             **{col: (np.nan if st.session_state[f"f_{col}"] == MISSING else st.session_state[f"f_{col}"])
                for col in CATEGORICALS}}
 
@@ -286,6 +288,13 @@ def purchase_card(levels):
         for col, container in zip(FORM_CATEGORICALS, columns[1:]):
             category_select(col, levels, container)
         with st.expander("More details"):
+            cost, net = st.columns(2)
+            cost.number_input("Purchase cost (EUR)", min_value=0.0, value=None, step=0.01,
+                              key="f_cost", placeholder="Optional", persist_state="session",
+                              help="The company's cost for this purchase (Custo).")
+            net.number_input("Net sales value (EUR)", min_value=0.0, value=None, step=0.01,
+                             key="f_net", placeholder="Optional", persist_state="session",
+                             help="Sales after discounts, before tax (Total Liquido).")
             columns = st.columns(2)
             columns[0].number_input("Line discount (EUR)", min_value=0.0, step=1.0, key="f_discount",
                                     persist_state="session", help="The discount on the lines (Total Desc_ Linha).")
@@ -350,7 +359,7 @@ def new_purchase_page():
                 st.form_submit_button("Reset history", icon=":material/restart_alt:", on_click=reset_history,
                                       key="reset_history", help="Go back to the recorded history.")
     # Clear old results as soon as the purchase, history or model changes.
-    inputs = (state["history_key"], state["f_total"], state["f_discount"],
+    inputs = (state["history_key"], state["f_total"], state["f_discount"], state["f_cost"], state["f_net"],
               tuple(state[f"f_{col}"] for col in CATEGORICALS), tuple(edits.items()), RUNS)
     if state.get("prediction_inputs") != inputs:
         state["result"] = None
