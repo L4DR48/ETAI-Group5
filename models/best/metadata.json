@@ -1,23 +1,23 @@
 {
   "regression": {
     "task": "regression",
-    "run": "20261217_141607",
+    "run": "20261217_160642",
     "model": "ridge",
     "metric": "rmse",
-    "mean": 2131.728961775864,
-    "std": 63.97191589447054,
+    "mean": 2125.7637315471125,
+    "std": 59.68679911769858,
     "metrics": {
       "rmse": {
-        "mean": 2131.728961775864,
-        "std": 63.97191589447054
+        "mean": 2125.7637315471125,
+        "std": 59.68679911769858
       },
       "mae": {
-        "mean": 1242.8545579067975,
-        "std": 30.785533376471786
+        "mean": 1235.6543705296556,
+        "std": 42.13384425848458
       },
       "r2": {
-        "mean": 0.5050524613382538,
-        "std": 0.07156864456619629
+        "mean": 0.5078596931623656,
+        "std": 0.07021252323784709
       }
     },
     "threshold": null,
@@ -606,6 +606,7 @@
           "column": "spend_365d",
           "divisor": 4
         },
+        "zero_fallback": true,
         "metrics": [
           "rmse",
           "mae",
@@ -854,76 +855,77 @@
       {
         "fold": 1,
         "rows": 435,
-        "train": 1698.9252749602147,
-        "validation": 2064.1168046529942,
-        "gap": 365.19152969277957,
-        "rmse": 2064.1168046529942,
-        "mae": 1273.601468930273,
-        "r2": 0.5321239165141782,
+        "train": 1698.9579322226336,
+        "validation": 2063.3154849059347,
+        "gap": 364.35755268330104,
+        "rmse": 2063.3154849059347,
+        "mae": 1279.140101114181,
+        "r2": 0.5324871184121425,
         "inner_best": 2039.3711677050585,
         "model__alpha": 53.96408491674137
       },
       {
         "fold": 2,
         "rows": 478,
-        "train": 1761.8428878527545,
-        "validation": 2191.3003887747545,
-        "gap": 429.457500922,
-        "rmse": 2191.3003887747545,
-        "mae": 1242.931657794776,
-        "r2": 0.42389703897845765,
+        "train": 1761.9169447118397,
+        "validation": 2182.2401093709823,
+        "gap": 420.32316465914255,
+        "rmse": 2182.2401093709823,
+        "mae": 1232.806061560466,
+        "r2": 0.42865116860411256,
         "inner_best": 1951.297326246781,
         "model__alpha": 53.96408491674137
       },
       {
         "fold": 3,
         "rows": 469,
-        "train": 1803.3113282407369,
-        "validation": 2139.769691899842,
-        "gap": 336.4583636591053,
-        "rmse": 2139.769691899842,
-        "mae": 1212.030546995343,
-        "r2": 0.5591364285221253,
+        "train": 1803.2521757024335,
+        "validation": 2131.735600364421,
+        "gap": 328.4834246619873,
+        "rmse": 2131.735600364421,
+        "mae": 1195.0169489143198,
+        "r2": 0.5624407924708416,
         "inner_best": 2070.8676720915437,
         "model__alpha": 20.839407900702355
       }
     ],
     "versions": {
-      "python": "3.12.14",
+      "python": "3.14.0",
       "scikit-learn": "1.9.1",
       "joblib": "1.6.0",
       "pandas": "3.0.6",
       "numpy": "2.5.4",
       "scipy": "1.18.1",
       "optuna": "5.0.0",
+      "category-encoders": "2.11.2",
       "xgboost": "3.4.1",
-      "lightgbm": "4.7.0",
+      "catboost": "1.2.10",
       "shap": "0.54.1",
       "lime": "0.2.0.1",
       "streamlit": "1.68.0",
       "PyYAML": "6.0.3"
     },
     "git": {
-      "commit": "1a237c0277248a51abb5b7139b922edfc0716b5f",
-      "uncommitted_code": true,
+      "commit": "490918973cc3b5ff0ce0f806d306fe8e4eabb1fb",
+      "uncommitted_code": false,
       "source_sha256": {
         "main.py": "6d07cacb5220fb28f64806625d1377f4d5e935550a9db0ae2fb5c414cded9846",
-        "main_regression.py": "980662feac7df77d0f6ba7a7cb5ede83bd8f9d6c8147cecb82bd5fcf59cbea00",
+        "main_regression.py": "2496c884987556d33e4e0cf9066219e6bafd411aaadb21265ff4c725c285f57c",
         "src/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "src/artifacts.py": "1f5449310754b22e2ce04c4a623d4e05c61cd9125018b2d9edc7e884d7ae87ab",
         "src/cleaning.py": "880305ba97c50b59aa7c4647ed6084a61414dbcac5955a78f3a8e8ef5517ea50",
-        "src/client.py": "1ce3014743285f7d6e040eb637575ef1dac8e2af504155ac501bfa65c40eff62",
+        "src/client.py": "ada17ebca77e158f8d4a08d5415cc42d6985f4461460d0004388f72e7d49a90c",
         "src/data.py": "851d60f16337f3590807666fcec2c4cd1d470b3eb7d95f5303403b315d1274b5",
         "src/data_diagnostics.py": "ed6ddd24dd6d9244e70f996df44d2bc69fa586f60dbf63b1fac656fe84cb1da7",
         "src/evaluate.py": "2479a42a25434f8c53daec3887aa7505860e86be505ecbf3144036ee47a6e7d2",
-        "src/evaluate_regression.py": "c11b233aae51746844b2cadb74d02f2c022970826a9b5226f91adacfc71ee784",
+        "src/evaluate_regression.py": "9eab3d5c9f74051df935009f86bbdd914e67c209507a97f789432cd5eff081ef",
         "src/explain.py": "09676d6c1ef23b6df6f68819f6d519870ae4ffa5e19a5c6a470f09a4a50315d8",
         "src/model.py": "853df90f19b9fc16587a31717f831b9bb643073ec6efb88bb576ae3ffcfe67d7",
         "src/plots.py": "43045859e46fe73f78b08596edc17f7de0795bdb4826c326fc5127c0bcce0d60",
         "src/preprocessing.py": "76d41723141d11c6f2939c09bcd6ae61fb94a023e72f2e92feebba3fa6c504c2",
         "src/results.py": "36f28155fe4c8bdf7eb7eea0821afa1f586e17e68cc8a19aaa2589b9de1dd5e3",
         "src/tuning.py": "778198510e9fbef78e49e80d04ed2c01c0a6442e6634f4c00720014a35f2456a",
-        "src/tuning_regression.py": "815d6fd447ee4cba35708e7ab188641d2ef79ba2e062803d730bfb5880883515",
+        "src/tuning_regression.py": "1dfbac5ba13a0112e14b46b3cfe90f51b8f142a32e7c9aad3663561ec67a4d18",
         "src/validation.py": "2f1446cce161a007ea9301f71b3b38a205b77ebf02c5714eb44682040efef6d4"
       }
     },
@@ -931,7 +933,7 @@
       "model__alpha": 10.933159387672088
     },
     "scoreboard": {
-      "run": "20261217_141607",
+      "run": "20261217_160642",
       "data": "data/train.csv",
       "model": "ridge",
       "tuned": true,
@@ -944,22 +946,23 @@
       "params": "{'alpha': 1.0}",
       "tuned_params": "{'model__alpha': 10.933159387672088}",
       "metric": "rmse",
-      "mean": 2131.728961775864,
-      "std": 63.97191589447054,
-      "rmse": 2131.728961775864,
-      "mae": 1242.8545579067975,
-      "r2": 0.5050524613382538,
+      "mean": 2125.7637315471125,
+      "std": 59.68679911769858,
+      "rmse": 2125.7637315471125,
+      "mae": 1235.6543705296556,
+      "r2": 0.5078596931623656,
       "spend_log_cap": false,
       "engineered": "gap_ratio,tax_rate,island_missing,past_repeat_rate",
-      "untuned": 2126.5399842255447,
+      "untuned": 2118.073413675245,
       "floor": 3068.592182767173,
       "rule": 2155.477440567474,
-      "fold_1": 2064.1168046529942,
-      "fold_2": 2191.3003887747545,
-      "fold_3": 2139.769691899842
+      "zero_fallback": true,
+      "fold_1": 2063.3154849059347,
+      "fold_2": 2182.2401093709823,
+      "fold_3": 2131.735600364421
     },
     "files": {
-      "regression.joblib": "9144ba46d59351b8fcad637fe1b9f86e1edd642509679fff72e7197cfce5ff2e"
+      "regression.joblib": "2b593449f60feff62ab2a3c3f13cf7d3c1be7fbf479633a66d14cac31819da2f"
     }
   },
   "classification": {
