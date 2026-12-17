@@ -11,31 +11,8 @@ import optuna
 import pandas as pd
 from sklearn.base import clone
 
-from src.evaluate import evaluate_folds, fold_table
-
-
-def suggest(trial, search_space: dict) -> dict:
-    """One value per entry of `search_space` (`type`: int / float / categorical, or first_weight:
-    a float, the first member's weight in a voting model; pipeline_params turns it into the list)."""
-    params = {}
-    for name, spec in search_space.items():
-        if spec["type"] == "int":
-            params[name] = trial.suggest_int(name, spec["low"], spec["high"], log=spec.get("log", False))
-        elif spec["type"] in ("float", "first_weight"):
-            params[name] = trial.suggest_float(name, spec["low"], spec["high"], log=spec.get("log", False))
-        elif spec["type"] == "categorical":
-            params[name] = trial.suggest_categorical(name, spec["choices"])
-        else:
-            raise ValueError(f"Unknown search-space type for {name}: {spec['type']}. "
-                             "Options: int, float, categorical")
-    return params
-
-
-def pipeline_params(params: dict, search_space: dict) -> dict:
-    """Optuna's values as Pipeline parameters: a first_weight w becomes the weights [w, 1 - w]
-    (VotingClassifier wants one weight per member; Optuna searches one number)."""
-    return {name: [value, 1 - value] if search_space.get(name, {}).get("type") == "first_weight" else value
-            for name, value in params.items()}
+from src.evaluate_classification import evaluate_folds, fold_table
+from src.model import pipeline_params, suggest
 
 
 def tune_pipeline(pipeline, folds, selection_metric: str, threshold_config: dict, search_space: dict,
