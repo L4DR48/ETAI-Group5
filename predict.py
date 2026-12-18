@@ -1,16 +1,13 @@
 """
-Batch prediction with the official classifier (--local selects an experiment) (no retraining):
+Batch prediction with the saved classifier (no retraining):
 
-    python predict.py                              test.csv -> the Kaggle submission in config.yaml
-    python predict.py orders.csv forecast.csv     writes forecast.csv
+    python predict.py                           test.csv -> the Kaggle submission in config.yaml
+    python predict.py orders.csv forecast.csv   any purchases -> forecast.csv
+    python predict.py --local                   the local experiment (models/model.joblib) instead
 
-new purchases -> the same cleaning as training, without dropping rows, checked only against the
-training purchases (never against other new rows) -> features -> the saved pipeline
--> repeat_purchase_90d = 1 when the probability is at least the saved threshold.
-
-This script writes the classification only. The spend of the predicted returners is a separate step,
-python predict_regression.py, which reads the file written here. Only the default export writes to the
-configured submission path.
+Each purchase is cleaned against the training purchases only (never other new rows), and
+repeat_purchase_90d = 1 when its probability reaches the saved threshold. The spend of the
+predicted returners is the next step: python predict_regression.py.
 """
 import argparse
 from pathlib import Path
@@ -24,22 +21,19 @@ from src.client import load_artifacts, predict_purchases
 
 
 def predict(new, history, customers, bundle, label_horizon_days=90, past_repeat_smoothing=5) -> pd.DataFrame:
-    """ID, probability and decision (0/1) for every row of `new`, in the same order.
-    `history`: the training purchases (train.csv, with its labels); `bundle`: what main.py saved.
-    Cleaning checks the new rows against `history` without its targets; past_repeat_rate learns
-    from `history` with its labels (only labels more than label_horizon_days before each row).
-    The code is in src/client.py, shared with the client interface (app.py), so both give exactly
-    the same result for the same row."""
+    """ID, probability and decision for every row of `new`, in order. Shares its code with the app
+    (src/client.py), so both give the same result for the same purchase."""
     return predict_purchases(new, history, customers, bundle, label_horizon_days, past_repeat_smoothing)
 
 
 def _same_path(left, right):
-    """Recognise aliases including .., symlinks and existing hard links."""
+    """True when two paths name the same file."""
     return left.resolve() == right.resolve() or (left.exists() and right.exists() and left.samefile(right))
 
 
 def prediction_paths(config, input_path=None, output_path=None, config_path="config.yaml"):
-    """The input and output of a run. Only a run without CSV arguments writes the configured submission."""
+    """(input, output) of a run. Only a run without CSV arguments writes the configured submission,
+    and no run may overwrite an input, a model or the official files."""
     data, output = config["data"], config["output"]
     official = Path(output["submission_path"])
     source = Path(input_path or data["test_path"])

@@ -1,7 +1,6 @@
 """Data loading, consistency checks against the purchase history, and candidate features."""
 
 import re
-from numbers import Integral
 
 import numpy as np
 import pandas as pd
@@ -26,114 +25,56 @@ def load_clean(path):
     return pd.read_csv(path, dtype={col: str for col in CATEGORICALS}, parse_dates=["purchase_date"])
 
 
-# Inspect whether reported earlier purchases exist in a reference table.
-#
-# This module never modifies its input tables. When checking validation or test
-# rows for use in a prediction pipeline, pass only the corresponding training
-# transactions as ``history``. A matching count does not verify spend values.
-
-
 def check_prior_transactions(data, history):
-    """Compare each prior_purchase_count with strictly earlier reference rows.
-
-    count_difference = reported count - number of earlier rows found.
-    Positive differences indicate unavailable transactions in the reference.
-    Negative differences indicate more reference rows than the reported count.
-    Undated reference rows cannot be assigned to a historical time window.
-    """
+    """Compare each prior_purchase_count with the customer's strictly earlier rows in `history`.
+    count_difference = reported count - rows found (positive: purchases missing from history)."""
     reference = history[["customer_id", "purchase_date"]].copy()
-    reference["purchase_date"] = pd.to_datetime(
-        reference["purchase_date"], errors="coerce"
-    )
+    reference["purchase_date"] = pd.to_datetime(reference["purchase_date"], errors="coerce")
     reference = reference.dropna(subset=["customer_id", "purchase_date"])
-    dates_by_customer = {
-        customer: group["purchase_date"].sort_values().to_numpy()
-        for customer, group in reference.groupby("customer_id")
-    }
+    dates_by_customer = {customer: group["purchase_date"].sort_values().to_numpy()
+                         for customer, group in reference.groupby("customer_id")}
 
-    result = data[
-        ["ID", "customer_id", "purchase_date", "prior_purchase_count"]
-    ].copy()
-    result["purchase_date"] = pd.to_datetime(
-        result["purchase_date"], errors="coerce"
-    )
-
+    result = data[["ID", "customer_id", "purchase_date", "prior_purchase_count"]].copy()
+    result["purchase_date"] = pd.to_datetime(result["purchase_date"], errors="coerce")
     counts, statuses = [], []
-    columns = ["customer_id", "purchase_date", "prior_purchase_count"]
-    for customer, date, expected in result[columns].itertuples(
-        index=False, name=None
-    ):
-        if (
-            pd.isna(customer)
-            or pd.isna(date)
-            or pd.isna(expected)
-            or not np.isfinite(expected)
-            or expected < 0
-            or expected != int(expected)
-        ):
+    for customer, date, expected in result[["customer_id", "purchase_date", "prior_purchase_count"]].itertuples(
+            index=False, name=None):
+        if (pd.isna(customer) or pd.isna(date) or pd.isna(expected) or not np.isfinite(expected)
+                or expected < 0 or expected != int(expected)):
             counts.append(pd.NA)
             statuses.append("cannot_check")
             continue
-
         dates = dates_by_customer.get(customer)
-        found = 0 if dates is None else int(
-            np.searchsorted(dates, date.to_datetime64(), side="left")
-        )
+        found = 0 if dates is None else int(np.searchsorted(dates, date.to_datetime64(), side="left"))
         counts.append(found)
-        if found == expected:
-            statuses.append("count_matches")
-        elif found < expected:
-            statuses.append("fewer_found")
-        else:
-            statuses.append("more_found")
+        statuses.append("count_matches" if found == expected else "fewer_found" if found < expected else "more_found")
 
     result["prior_transactions_found"] = pd.array(counts, dtype="Int64")
-    result["count_difference"] = (
-        result["prior_purchase_count"] - result["prior_transactions_found"]
-    )
+    result["count_difference"] = result["prior_purchase_count"] - result["prior_transactions_found"]
     result["status"] = statuses
     return result
 
 
 def flag_prior_maximum(data, tolerance=0.01):
-    """Inspect inconsistent maxima without changing the input data."""
+    """Rows whose prior_max_purchase_value is impossible given the count, total, minimum and std."""
     n = data["prior_purchase_count"]
     total = data["prior_total_spend"]
-    minimum = data["prior_min_purchase_value"]
-    maximum = data["prior_max_purchase_value"]
-    std = data["prior_std_purchase_value"]
-
     mean = total / n.where(n > 0)
+    upper_from_min = total - (n - 1) * data["prior_min_purchase_value"]
+    upper_from_std = mean + data["prior_std_purchase_value"] * np.sqrt((n - 1).clip(lower=0))
+    upper_limit = pd.concat([total, upper_from_min, upper_from_std], axis=1).min(axis=1)
+    maximum = data["prior_max_purchase_value"]
+    invalid = (n > 0) & ((maximum < mean - tolerance) | (maximum > upper_limit + tolerance))
 
-    upper_from_min = total - (n - 1) * minimum
-    upper_from_std = mean + std * np.sqrt((n - 1).clip(lower=0))
-
-    upper_limit = pd.concat(
-        [total, upper_from_min, upper_from_std], axis=1
-    ).min(axis=1)
-
-    invalid = (n > 0) & (
-        (maximum < mean - tolerance)
-        | (maximum > upper_limit + tolerance)
-    )
-
-    columns = [
-        "ID",
-        "customer_id",
-        "prior_purchase_count",
-        "prior_total_spend",
-        "prior_min_purchase_value",
-        "prior_max_purchase_value",
-        "prior_std_purchase_value",
-    ]
-
+    columns = ["ID", "customer_id", "prior_purchase_count", "prior_total_spend", "prior_min_purchase_value",
+               "prior_max_purchase_value", "prior_std_purchase_value"]
     flagged = data.loc[invalid, columns].copy()
     flagged["recomputed_mean"] = mean.loc[invalid]
     flagged["upper_from_min"] = upper_from_min.loc[invalid]
     flagged["upper_from_std"] = upper_from_std.loc[invalid]
     flagged["upper_limit"] = upper_limit.loc[invalid]
-
     return flagged
+
 
 def _numeric(frame, column):
     return pd.to_numeric(frame[column], errors="coerce").astype(float)
@@ -153,79 +94,49 @@ def _purchases_by_customer(history):
 
 
 def _prepare_history(history):
-    if "ID" in history and (
-        history["ID"].isna().any() or not history["ID"].is_unique
-    ):
+    """Per customer: sorted dates and running sums of usable amounts and of unusable ones."""
+    if "ID" in history and (history["ID"].isna().any() or not history["ID"].is_unique):
         raise ValueError("history must have non-missing, unique transaction IDs.")
     prepared = {}
     for customer, group in _purchases_by_customer(history):
         group = group.sort_values("purchase_date")
-        dates = group["purchase_date"].to_numpy(dtype="datetime64[ns]")
         amounts = group["Total a Pagar"].to_numpy(dtype=float, na_value=np.nan)
         usable = np.isfinite(amounts) & (amounts >= 0)
-        prepared[customer] = (
-            dates,
-            np.r_[0.0, np.cumsum(np.where(usable, amounts, 0.0))],
-            np.r_[0, np.cumsum(~usable)],
-        )
+        prepared[customer] = (group["purchase_date"].to_numpy(dtype="datetime64[ns]"),
+                              np.r_[0.0, np.cumsum(np.where(usable, amounts, 0.0))],
+                              np.r_[0, np.cumsum(~usable)])
     return prepared
 
 
 def _window_history(base, prepared, days):
-    counts, sums, bad_amounts = [], [], []
-    for customer, date in base[
-        ["customer_id", "purchase_date"]
-    ].itertuples(index=False, name=None):
+    """Purchases found in history in [date - days, date): count, spend and unusable amounts."""
+    rows = []
+    for customer, date in base[["customer_id", "purchase_date"]].itertuples(index=False, name=None):
         if pd.isna(customer) or pd.isna(date):
-            counts.append(np.nan)
-            sums.append(np.nan)
-            bad_amounts.append(np.nan)
-            continue
-        customer_history = prepared.get(customer)
-        if customer_history is None:
-            counts.append(0)
-            sums.append(0.0)
-            bad_amounts.append(0)
-            continue
-        dates, prefix_spend, prefix_bad = customer_history
-        end = date.to_datetime64().astype("datetime64[ns]")
-        start = end - np.timedelta64(days, "D")
-        left = np.searchsorted(dates, start, side="left")
-        right = np.searchsorted(dates, end, side="left")
-        counts.append(int(right - left))
-        sums.append(float(prefix_spend[right] - prefix_spend[left]))
-        bad_amounts.append(int(prefix_bad[right] - prefix_bad[left]))
-    return pd.DataFrame({
-        "transactions_found": counts,
-        "observed_spend": sums,
-        "unusable_amounts": bad_amounts,
-    }, index=base.index)
+            rows.append((np.nan, np.nan, np.nan))
+        elif customer not in prepared:
+            rows.append((0, 0.0, 0))
+        else:
+            dates, prefix_spend, prefix_bad = prepared[customer]
+            end = date.to_datetime64().astype("datetime64[ns]")
+            left = np.searchsorted(dates, end - np.timedelta64(days, "D"), side="left")
+            right = np.searchsorted(dates, end, side="left")
+            rows.append((int(right - left), float(prefix_spend[right] - prefix_spend[left]),
+                         int(prefix_bad[right] - prefix_bad[left])))
+    return pd.DataFrame(rows, columns=["transactions_found", "observed_spend", "unusable_amounts"], index=base.index)
 
 
 def _consistent_candidate(candidates, info, historical_total, tolerance):
+    """The value all available candidates agree on (within tolerance) and that fits the history."""
     values = pd.DataFrame(candidates, index=info.index)
     values = values.where(np.isfinite(values))
-    consistent = (
-        values.notna().any(axis=1)
-        & values.max(axis=1).sub(values.min(axis=1)).le(tolerance)
-    )
+    consistent = values.notna().any(axis=1) & values.max(axis=1).sub(values.min(axis=1)).le(tolerance)
     verified = values.bfill(axis=1).iloc[:, 0].where(consistent)
-    valid = (
-        verified.ge(0)
-        & (~np.isfinite(historical_total) | verified.le(historical_total + tolerance))
-        & (
-            ~info["usable_history"]
-            | verified.ge(info["observed_spend"] - tolerance)
-        )
-        & (
-            ~info["complete_window_history"]
-            | verified.sub(info["observed_spend"]).abs().le(tolerance)
-        )
-        & (
-            info["transactions_found"].isna()
-            | info["transactions_found"].le(info["expected_count"])
-        )
-    )
+    valid = (verified.ge(0)
+             & (~np.isfinite(historical_total) | verified.le(historical_total + tolerance))
+             & (~info["usable_history"] | verified.ge(info["observed_spend"] - tolerance))
+             & (~info["complete_window_history"] | verified.sub(info["observed_spend"]).abs().le(tolerance))
+             & (info["transactions_found"].isna() | info["transactions_found"].le(info["expected_count"])))
     return verified.where(valid)
 
 
@@ -268,30 +179,22 @@ def _maximum_recovery(record, all_usable, tolerance):
 def _maximum_audit_row(row, histories, tolerance):
     """Check only the customer's purchases strictly before the flagged row."""
     record = dict.fromkeys(_MAXIMUM_AUDIT_COLUMNS, np.nan)
-    record.update(
-        ID=row.ID, customer_id=row.customer_id, purchase_date=row.purchase_date,
-        original_maximum=row.prior_max_purchase_value,
-        prior_purchase_count=row.prior_purchase_count, prior_total_spend=row.prior_total_spend,
-    )
+    record.update(ID=row.ID, customer_id=row.customer_id, purchase_date=row.purchase_date,
+                  original_maximum=row.prior_max_purchase_value,
+                  prior_purchase_count=row.prior_purchase_count, prior_total_spend=row.prior_total_spend)
     if pd.isna(row.customer_id) or pd.isna(row.purchase_date):
         record.update(recovery_status="unresolved", reason="Missing customer ID or purchase date.")
         return record
 
     history = histories.get(row.customer_id)
-    if history is None:
-        amounts = pd.Series(dtype=float)
-    else:
-        amounts = history.loc[history["purchase_date"] < row.purchase_date, "Total a Pagar"]
+    amounts = (pd.Series(dtype=float) if history is None
+               else history.loc[history["purchase_date"] < row.purchase_date, "Total a Pagar"])
     usable = (np.isfinite(amounts) & amounts.ge(0)).fillna(False)
     observed = amounts.loc[usable]
     spend = float(observed.sum())
-    record.update(
-        prior_transactions_found=len(amounts),
-        count_difference=row.prior_purchase_count - len(amounts),
-        observed_prior_spend=spend,
-        spend_difference=row.prior_total_spend - spend,
-        observed_maximum=float(observed.max()),
-    )
+    record.update(prior_transactions_found=len(amounts), count_difference=row.prior_purchase_count - len(amounts),
+                  observed_prior_spend=spend, spend_difference=row.prior_total_spend - spend,
+                  observed_maximum=float(observed.max()))
     status, reason = _maximum_recovery(record, usable.all(), tolerance)
     record.update(recovery_status=status, reason=reason)
     if status != "unresolved":
@@ -300,45 +203,30 @@ def _maximum_audit_row(row, histories, tolerance):
 
 
 def mark_prior_maximum_missing(data, history, flagged_ids, tolerance=0.01):
-    """Return a copy with flagged maxima set to NaN and a recovery audit.
-
-    Use only training rows available to this fold as history. Given reliable
-    prior counts, totals and non-negative purchase amounts, the maximum can
-    be verified from complete history or when the missing spend cannot exceed
-    the observed maximum. The tolerance is in EUR. Only the audit contains
-    verified replacements, which rebuild_max applies in a separate step.
-    """
-    if not np.isfinite(tolerance) or tolerance < 0:
-        raise ValueError("tolerance must be finite and non-negative.")
+    """A copy with the flagged maxima set to NaN, and an audit of which can be verified from the
+    customer's earlier purchases in `history` (the fold's training rows). rebuild_max applies them."""
     if data["ID"].isna().any() or not data["ID"].is_unique:
         raise ValueError("data must contain non-missing, unique transaction IDs.")
-
     flagged_ids = set(flagged_ids)
-    unknown_ids = flagged_ids.difference(data["ID"])
-    if unknown_ids:
+    if flagged_ids.difference(data["ID"]):
         raise ValueError("Some flagged IDs are not present in data.")
 
     result = data.copy()
     flagged_mask = result["ID"].isin(flagged_ids)
-    selected = result.loc[flagged_mask, [
-        "ID", "customer_id", "purchase_date", "prior_purchase_count",
-        "prior_total_spend", "prior_max_purchase_value",
-    ]].copy()
-    selected["purchase_date"] = pd.to_datetime(
-        selected["purchase_date"], errors="coerce"
-    )
+    selected = result.loc[flagged_mask, ["ID", "customer_id", "purchase_date", "prior_purchase_count",
+                                         "prior_total_spend", "prior_max_purchase_value"]].copy()
+    selected["purchase_date"] = pd.to_datetime(selected["purchase_date"], errors="coerce")
     for column in ["prior_purchase_count", "prior_total_spend"]:
         selected[column] = pd.to_numeric(selected[column], errors="coerce")
 
-    histories = {customer: group for customer, group in _purchases_by_customer(history)}
-    records = [_maximum_audit_row(row, histories, tolerance)
-               for row in selected.itertuples(index=False)]
+    histories = dict(list(_purchases_by_customer(history)))
+    records = [_maximum_audit_row(row, histories, tolerance) for row in selected.itertuples(index=False)]
     result.loc[flagged_mask, "prior_max_purchase_value"] = np.nan
     return result, pd.DataFrame(records, columns=_MAXIMUM_AUDIT_COLUMNS)
 
 
 def _annual_from_cumulative(base, history, lifetime_count, total, expected, sentinel):
-    """Subtract cumulative spend at the last purchase before the 365-day window."""
+    """Annual spend = total now - cumulative total at the last purchase before the 365-day window."""
     missing = pd.Series(np.nan, index=base.index)
     if not {"prior_purchase_count", "prior_total_spend"}.issubset(history.columns):
         return missing
@@ -360,51 +248,26 @@ def _annual_from_cumulative(base, history, lifetime_count, total, expected, sent
     # The left endpoint belongs to the year. Do not select it as an anchor.
     past["customer_id"] = past["customer_id"].astype(object)
     past["ambiguous"] = past.duplicated(["customer_id", "purchase_date"], keep=False)
-    anchor = pd.merge_asof(
-        query.sort_values("start").reset_index(), past.sort_values("purchase_date"),
-        by="customer_id", left_on="start", right_on="purchase_date",
-        direction="backward", allow_exact_matches=False,
-    ).set_index("index").reindex(base.index)
+    anchor = pd.merge_asof(query.sort_values("start").reset_index(), past.sort_values("purchase_date"),
+                           by="customer_id", left_on="start", right_on="purchase_date",
+                           direction="backward", allow_exact_matches=False).set_index("index").reindex(base.index)
     paid = _numeric(anchor, "Total a Pagar")
     before = _numeric(anchor, "prior_total_spend")
-    valid = (
-        _valid_count(lifetime_count) & _valid_count(expected) & outside.gt(0)
-        & _numeric(anchor, "prior_purchase_count").eq(outside - 1)
-        & anchor["ambiguous"].eq(False)
-        & total.between(0, sentinel, inclusive="left")
-        & before.between(0, sentinel, inclusive="left")
-        & paid.between(0, sentinel, inclusive="left")
-    )
+    valid = (_valid_count(lifetime_count) & _valid_count(expected) & outside.gt(0)
+             & _numeric(anchor, "prior_purchase_count").eq(outside - 1) & anchor["ambiguous"].eq(False)
+             & total.between(0, sentinel, inclusive="left") & before.between(0, sentinel, inclusive="left")
+             & paid.between(0, sentinel, inclusive="left"))
     return (total - (before + paid)).round(2).where(valid)
 
 
 def _validate_spend_windows(data, windows, tolerance):
-    """Distinguish requested changes from other windows available as evidence."""
-    windows = tuple(windows)
-    if not windows or any(
-        isinstance(days, bool) or not isinstance(days, Integral) or days <= 0
-        for days in windows
-    ):
-        raise ValueError("windows must contain positive integer day counts.")
+    """The requested windows (to change) and every window in the data (usable as evidence)."""
     windows = tuple(sorted(set(int(days) for days in windows)))
-
-    if not np.isfinite(tolerance) or tolerance < 0:
-        raise ValueError("tolerance must be finite and non-negative.")
     if data["ID"].isna().any() or not data["ID"].is_unique:
         raise ValueError("data must have non-missing, unique transaction IDs.")
-
-    for days in windows:
-        needed = {f"spend_{days}d", f"purchase_count_{days}d"}
-        if not needed.issubset(data.columns):
-            raise ValueError(f"Missing spend/count columns for {days} days.")
-
-    available = sorted({
-        int(match.group(1))
-        for column in data.columns
-        if (match := re.fullmatch(r"spend_(\d+)d", column))
-        and int(match.group(1)) > 0
-        and f"purchase_count_{match.group(1)}d" in data.columns
-    })
+    available = sorted({int(match.group(1)) for column in data.columns
+                        if (match := re.fullmatch(r"spend_(\d+)d", column))
+                        and f"purchase_count_{match.group(1)}d" in data.columns})
     return windows, available
 
 
@@ -416,17 +279,10 @@ def _window_inputs(base, prepared, days):
     info = _window_history(base, prepared, days)
     info["expected_count"] = expected
     info["count_valid"] = _valid_count(expected)
-    info["usable_history"] = (
-        info["count_valid"] & info["transactions_found"].notna()
-        & info["transactions_found"].le(expected)
-        & info["unusable_amounts"].eq(0)
-    )
-    info["complete_window_history"] = (
-        info["usable_history"] & info["transactions_found"].eq(expected)
-    )
-    info["all_history"] = (
-        info["count_valid"] & _valid_count(lifetime_count) & expected.eq(lifetime_count)
-    )
+    info["usable_history"] = (info["count_valid"] & info["transactions_found"].notna()
+                              & info["transactions_found"].le(expected) & info["unusable_amounts"].eq(0))
+    info["complete_window_history"] = info["usable_history"] & info["transactions_found"].eq(expected)
+    info["all_history"] = info["count_valid"] & _valid_count(lifetime_count) & expected.eq(lifetime_count)
     seeds = {
         "complete_history": info["observed_spend"].where(info["complete_window_history"]),
         "zero_count": pd.Series(0.0, index=base.index).where(info["count_valid"] & expected.eq(0)),
@@ -447,22 +303,17 @@ def _window_evidence(base, history, available, tolerance):
         if days == 365:
             annual_evidence.update(seeds)
 
-    # Equal counts in nested windows mean they cover the same purchases.
-    # Always compare the independent estimates so the order cannot affect them.
+    # Equal counts in nested windows mean they cover the same purchases
     for days, info in information.items():
         candidates = {"own_window": info["seed"]}
         for other, source in information.items():
-            if other == days:
-                continue
-            same_count = (
-                info["count_valid"] & source["count_valid"]
-                & info["expected_count"].eq(source["expected_count"])
-            )
-            candidates[f"same_count_{other}d"] = source["seed"].where(same_count)
+            if other != days:
+                same_count = (info["count_valid"] & source["count_valid"]
+                              & info["expected_count"].eq(source["expected_count"]))
+                candidates[f"same_count_{other}d"] = source["seed"].where(same_count)
 
         info["verified_spend"] = _consistent_candidate(candidates, info, total, tolerance)
         if days == 365:
-            # Annual recovery must detect disagreement between any two sources.
             annual_evidence.update(candidates)
     return information, annual_evidence
 
@@ -481,23 +332,12 @@ def _spend_issues(base, days, information, tolerance, sentinel):
         "non_numeric": original.notna() & spend.isna(),
         "non_finite": spend.notna() & ~np.isfinite(spend),
         "above_historical_total": spend.gt(total + tolerance),
-        "nonzero_without_purchases": (
-            info["count_valid"] & expected.eq(0) & spend.abs().gt(tolerance)
-        ),
-        "all_history_count_but_different_spend": (
-            info["all_history"] & spend.sub(total).abs().gt(tolerance)
-        ),
-        "below_observed_spend": (
-            info["usable_history"]
-            & spend.lt(info["observed_spend"] - tolerance)
-        ),
-        "complete_history_spend_mismatch": (
-            info["complete_window_history"]
-            & spend.sub(info["observed_spend"]).abs().gt(tolerance)
-        ),
-        "different_from_verified_spend": (
-            verified.notna() & spend.sub(verified).abs().gt(tolerance)
-        ),
+        "nonzero_without_purchases": info["count_valid"] & expected.eq(0) & spend.abs().gt(tolerance),
+        "all_history_count_but_different_spend": info["all_history"] & spend.sub(total).abs().gt(tolerance),
+        "below_observed_spend": info["usable_history"] & spend.lt(info["observed_spend"] - tolerance),
+        "complete_history_spend_mismatch": (info["complete_window_history"]
+                                            & spend.sub(info["observed_spend"]).abs().gt(tolerance)),
+        "different_from_verified_spend": verified.notna() & spend.sub(verified).abs().gt(tolerance),
     }, index=base.index)
 
     for other, source in information.items():
@@ -519,10 +359,8 @@ def _annual_recovery(base, history, information, annual_evidence, tolerance, sen
     expected = info["expected_count"]
     lifetime_count = base["prior_purchase_count"]
     total = base["prior_total_spend"]
-    counts_ok = info["count_valid"] & (
-        lifetime_count.isna()
-        | (_valid_count(lifetime_count) & expected.le(lifetime_count))
-    )
+    counts_ok = info["count_valid"] & (lifetime_count.isna()
+                                       | (_valid_count(lifetime_count) & expected.le(lifetime_count)))
     lower_bounds = [info["observed_spend"]]
 
     for shorter, short_info in information.items():
@@ -537,27 +375,18 @@ def _annual_recovery(base, history, information, annual_evidence, tolerance, sen
 
         counts_ok &= short_count.isna() | (
             short_info["count_valid"] & outer_count.ge(0)
-            & (
-                short_info["transactions_found"].isna()
-                | short_info["transactions_found"].le(short_count)
-            )
-            & (outer_found.isna() | outer_found.le(outer_count))
-        )
-
-        # If there were no additional purchases, both spends must match.
-        annual_evidence[f"checked_spend_{shorter}d"] = shorter_spend.where(
-            outer_count.eq(0)
-        )
+            & (short_info["transactions_found"].isna() | short_info["transactions_found"].le(short_count))
+            & (outer_found.isna() | outer_found.le(outer_count)))
+        # No purchase in the rest of the year: both spends must match
+        annual_evidence[f"checked_spend_{shorter}d"] = shorter_spend.where(outer_count.eq(0))
         lower_bounds.append(shorter_spend)
 
     balance = _annual_from_cumulative(base, history, lifetime_count, total, expected, sentinel)
     annual_evidence["cumulative_history"] = balance
     verified = _consistent_candidate(annual_evidence, info, total, tolerance)
     lower_bound = pd.concat(lower_bounds, axis=1).max(axis=1)
-    verified = verified.where(
-        counts_ok & verified.ne(sentinel)
-        & (lower_bound.isna() | verified.ge(lower_bound - tolerance))
-    )
+    verified = verified.where(counts_ok & verified.ne(sentinel)
+                              & (lower_bound.isna() | verified.ge(lower_bound - tolerance)))
     return verified, balance
 
 
@@ -584,12 +413,8 @@ def _spend_audit(base, days, info, spend, reasons, tolerance):
     if days == 365:
         from_balance = verified.notna() & info["balance"].notna()
         audit.loc[from_balance, "recovery_status"] = "cumulative_history"
-    audit.loc[
-        verified.notna() & info["complete_window_history"], "recovery_status"
-    ] = "complete_history"
-    audit["sign_flip_verified"] = (
-        spend.lt(0) & spend.abs().sub(verified).abs().le(tolerance)
-    )
+    audit.loc[verified.notna() & info["complete_window_history"], "recovery_status"] = "complete_history"
+    audit["sign_flip_verified"] = spend.lt(0) & spend.abs().sub(verified).abs().le(tolerance)
 
     reason = pd.Series("", index=base.index, dtype=object)
     for label in reasons.columns:
@@ -598,25 +423,14 @@ def _spend_audit(base, days, info, spend, reasons, tolerance):
     return audit
 
 
-def mark_rolling_spend_missing(
-    data, history, windows=(30, 90, 180, 365), tolerance=0.01, sentinel=1e9
-):
-    """Return (cleaned_copy, audit), checking the requested rolling windows.
+def mark_rolling_spend_missing(data, history, windows=(30, 90, 180, 365), tolerance=0.01, sentinel=1e9):
+    """(cleaned copy, audit) for the spend_<N>d columns of `windows`.
 
-    Each integer N uses spend_Nd, purchase_count_Nd and reference purchases
-    in [purchase_date - N days, purchase_date). Supply the training history
-    available to the fold when checking validation or test purchases.
-
-    Invalid recorded amounts are set to NaN. An already missing spend_365d
-    also enters the audit when its amount can be recovered within tolerance.
-    original_spend is missing on these extra audit rows, and reason is
-    "verified_missing_annual_spend". rebuild_rolling_spend applies the
-    amounts in verified_spend. Unresolved annual blanks stay missing.
-
-    Shorter windows can confirm the annual spend when purchase counts
-    match. A cumulative balance immediately before the window can also
-    verify it. Only requested windows are modified.
-    """
+    Each spend_<N>d is checked against purchase_count_<N>d, the totals and the purchases of
+    `history` (the fold's training rows) in [date - N days, date). Invalid amounts become NaN.
+    The audit holds the amounts that can be verified, which rebuild_rolling_spend applies. A
+    missing spend_365d is also audited when shorter windows or the cumulative balance before the
+    window verify it (reason "verified_missing_annual_spend")."""
     windows, available = _validate_spend_windows(data, windows, tolerance)
     result = data.copy()
     # Use row positions internally, preserving the caller's index on the result.
@@ -643,10 +457,7 @@ def mark_rolling_spend_missing(
         column = f"spend_{days}d"
         audit_rows = invalid
         if days == 365:
-            verified, balance = _annual_recovery(
-                base, history, information, annual_evidence, tolerance, sentinel
-            )
-            # Keep the independent checks intact for any longer windows.
+            verified, balance = _annual_recovery(base, history, information, annual_evidence, tolerance, sentinel)
             info = info.assign(verified_spend=verified, balance=balance)
             recovered_blank = base[column].isna() & verified.notna()
             reasons["verified_missing_annual_spend"] = recovered_blank
@@ -668,35 +479,22 @@ def future_spend(group, days=90):
     dates = group["purchase_date"].to_numpy()
     amounts = group["Total a Pagar"].to_numpy()
 
-    totals = []
-    for date in dates:
-        in_window = (
-            (dates > date)
-            & (dates <= date + np.timedelta64(days, "D"))
-        )
-        totals.append(amounts[in_window].sum())
-
+    totals = [amounts[(dates > date) & (dates <= date + np.timedelta64(days, "D"))].sum() for date in dates]
     return pd.Series(totals, index=group.index, dtype=float)
 
 
 def past_repeat_features(data, labelled, label_horizon_days=90, smoothing=5):
-    """past_labels_known and past_repeat_rate for each row of `data`, from the labelled history.
+    """The customer's own repeat rate from labels already known at the purchase date.
 
-    For a purchase of customer c on date t, the labels used are those of c's purchases in `labelled`
-    dated strictly before t - label_horizon_days: a 90-day label is only known once its 90 days
-    have passed, so no label from the future is ever used. Rows without a date or a label in
-    `labelled` (e.g. the empty rows) are ignored.
-      past_labels_known = n, the number of those labels (0 when none is known yet)
-      past_repeat_rate  = (repeats + prior * m) / (n + m), with m = `smoothing` (m = 0: the raw rate)
-    The prior is the repeat rate across customers at that same cutoff. Before any
-    outcome is available, use a neutral 0.5. A row never contributes its own label."""
-    if not np.isfinite(smoothing) or smoothing < 0 or label_horizon_days < 0:
-        raise ValueError("Smoothing and the label horizon must be non-negative.")
+    For a purchase on date t, only the customer's labels dated before t - label_horizon_days count
+    (a 90-day label is known only after its 90 days). With n such labels:
+      past_labels_known = n
+      past_repeat_rate  = (repeats + prior * m) / (n + m), m = `smoothing`
+    The prior is the repeat rate of all customers at the same cutoff (0.5 before any label)."""
     known = labelled.dropna(subset=["purchase_date", LABEL])[["customer_id", "purchase_date", LABEL]].copy()
     known["purchase_date"] = pd.to_datetime(known["purchase_date"])
     known = known.sort_values("purchase_date", kind="stable")
     cutoffs = pd.to_datetime(data["purchase_date"]) - pd.Timedelta(days=label_horizon_days)
-    # A single mean over the whole training set would include future outcomes.
     eligible = known["purchase_date"].searchsorted(cutoffs, side="left")
     eligible[cutoffs.isna().to_numpy()] = 0
     successes = np.r_[0.0, known[LABEL].to_numpy(dtype=float).cumsum()]
@@ -715,7 +513,7 @@ def past_repeat_features(data, labelled, label_horizon_days=90, smoothing=5):
             repeats[i] = cumulative[used - 1] if used else 0
     with np.errstate(invalid="ignore", divide="ignore"):
         rate = (repeats + prior * smoothing) / (n + smoothing)
-    rate = np.where(n + smoothing == 0, prior, rate)    # only with m = 0 and no known label
+    rate = np.where(n + smoothing == 0, prior, rate)    # smoothing 0 and no label yet
     return pd.DataFrame({"past_labels_known": n.astype(int), "past_repeat_rate": rate}, index=data.index)
 
 
@@ -725,11 +523,9 @@ def _cycle_angle(dates):
 
 
 def purchase_alignment(data, history, label_horizon_days=90):
-    """Mean cosine similarity to the customer's earlier purchase dates, shrunk toward zero.
-
-    Only training dates strictly before the cutoff count. One extra neutral observation
-    in the denominator gives a first purchase zero alignment and limits sparse histories.
-    """
+    """Mean cosine similarity between this purchase's position in the sales cycle and the customer's
+    earlier purchases (dates before the label cutoff). Dividing by n + 1 shrinks sparse histories
+    toward 0; a first purchase gets 0."""
     result = np.zeros(len(data))
     if history is None or history.empty:
         return result
@@ -745,7 +541,7 @@ def purchase_alignment(data, history, label_horizon_days=90):
         idx = positions[customer]
         previous = group["purchase_date"]
         n = np.searchsorted(previous.to_numpy(), cutoffs[idx], side="left")
-        # cos(a - b) = cos(a) cos(b) + sin(a) sin(b). Prefix sums avoid a row per pair.
+        # cos(a - b) = cos(a) cos(b) + sin(a) sin(b), with running sums over the earlier purchases
         phi = _cycle_angle(previous)
         c = np.r_[0.0, np.cumsum(np.cos(phi))][n] / (n + 1)
         s = np.r_[0.0, np.cumsum(np.sin(phi))][n] / (n + 1)
@@ -755,49 +551,38 @@ def purchase_alignment(data, history, label_horizon_days=90):
 
 def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90, past_repeat_smoothing=5,
                            *, requested_features=None):
-    """Build the engineered features. config.yaml determines which are model inputs.
+    """All engineered features; config.yaml chooses which are model inputs.
 
-    The training history (`labelled`) supplies purchase dates for alignment and completed
-    outcomes for past_repeat_rate and past_labels_known. Training rows default to their
-    own history. All other features use the current row and the customer table only.
-    It works the same on train, test and one new purchase. Rows are never added, removed or reordered."""
+    `labelled` (the training history) supplies earlier dates for alignment and known labels for
+    past_repeat_rate; training rows default to their own. Every other feature uses only the row
+    and the customer table, so it works the same on train, test and one new purchase."""
     out = data.copy()
 
     # gap_ratio: days since the last purchase / the customer's usual gap (needs 2+ past purchases)
     recency = data["days_since_previous_purchase"]
     mean_gap = data["prior_mean_gap_days"]
-    valid_gap = data["prior_purchase_count"].ge(2) & mean_gap.gt(0)
-
-    out["gap_ratio"] = recency.where(recency.ge(0)).div(
-        mean_gap.where(valid_gap)
-    )
+    out["gap_ratio"] = recency.where(recency.ge(0)).div(mean_gap.where(data["prior_purchase_count"].ge(2) & mean_gap.gt(0)))
 
     # tax_rate: tax / net value of the purchase (only when the net value is positive)
-    net_value = data["Total Liquido"]
-    net = net_value.where(net_value.gt(0))
+    net = data["Total Liquido"].where(data["Total Liquido"].gt(0))
     out["tax_rate"] = data["Total Imp_"].div(net)
 
-    # island_missing: 1 when the customer's island is not recorded in clientes, else 0.
-    # Left join keeps every purchase; many_to_one stops if a customer appears twice in clientes.
-    island = data[["customer_id"]].merge(
-        clientes[["customer_id", "island"]], on="customer_id", how="left", validate="many_to_one"
-    )["island"]
-    out["island_missing"] = island.isna().astype("int8").to_numpy()   # same row order as data
+    # island_missing: 1 when the customer's island is blank in clientes.csv
+    island = data[["customer_id"]].merge(clientes[["customer_id", "island"]], on="customer_id", how="left",
+                                         validate="many_to_one")["island"]
+    out["island_missing"] = island.isna().astype("int8").to_numpy()
 
     # Trends: the last 90 days minus the 90 days before them (> 0: buying more lately). NaN if an input is NaN
     out["spend_trend"] = data["spend_90d"] - (data["spend_180d"] - data["spend_90d"])
     out["count_trend"] = data["purchase_count_90d"] - (data["purchase_count_180d"] - data["purchase_count_90d"])
 
-    # spend_pace_ratio: spend of the last 90 days / a quarter of the last 365 days' spend (1 = the customer's
-    # usual pace, > 1 = spending faster lately).
-    # Tried for the spend model and NOT used in the final one
+    # spend_pace_ratio: last 90 days' spend / a quarter of the last 365 days' (tried for the spend model, not kept)
     out["spend_pace_ratio"] = (data["spend_90d"] + 1) / (data["spend_365d"] / 4 + 1)
 
     # purchase_month: month of the purchase, 1-12 (notebook 02 found a month effect)
     dates = pd.to_datetime(data["purchase_date"])
     out["purchase_month"] = dates.dt.month
 
-    # past_repeat_rate / past_labels_known: the customer's own repeat rate, from labels already known
     if labelled is None and LABEL in data.columns:
         labelled = data                                        # training rows: their own labels
     if labelled is None:
@@ -808,32 +593,31 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
         out["past_labels_known"] = past["past_labels_known"]
         out["past_repeat_rate"] = past["past_repeat_rate"]
 
-    # V13 treats weekdays (Monday = 0) and months as categories. The cosine is
-    # 1 at the seasonal peak and -1 halfway between successive peaks.
+    # Weekday (Monday = 0) and month as categories; peak_distance is 1 at a seasonal peak, -1 between peaks
     out["purchase_weekday"] = dates.dt.dayofweek.astype("Int8").astype("string")
     out["purchase_month_category"] = dates.dt.month.astype("Int8").astype("string")
     out["alignment"] = purchase_alignment(data, labelled, label_horizon_days)
     out["peak_distance"] = np.cos(_cycle_angle(dates))
     out["cost_fraction"] = data["Custo"].div(net).fillna(0)
 
-    # Notebooks can request all candidates. V13 skips these regression inputs entirely.
+    # The four spending features below are only for the spend model
     if requested_features is not None and set(SPENDING_FEATURES).isdisjoint(requested_features):
         return out
 
-    # One annual cycle, scaled by the customer's previous 365 days of spending.
-    # Keep both components so the model can learn the timing of the peak.
+    # One yearly cycle scaled by the last 365 days' spend (sin and cos: the model learns where the peak is)
     phase = 2 * np.pi * (dates.dt.dayofyear - 1) / 365.25
     annual = data["spend_365d"]
     out["annual_sin"] = annual * np.sin(phase)
     out["annual_cos"] = annual * np.cos(phase)
 
-    # Compare recent spending with the amount expected at the usual basket size.
+    # Recent spend minus what the usual basket size predicts
     expected = annual * data["purchase_count_90d"] / data["purchase_count_365d"].clip(lower=1)
     out["recent_excess"] = data["spend_90d"] - expected
-    # An extra quarter of exposure tempers very short customer histories.
+    # Spend per 90 days of tenure (+90 days damps very short histories)
     out["historical_pace"] = data["prior_total_spend"] * 90 / (data["customer_tenure_days"] + 90)
 
     return out
+
 
 def load_customers(path, fields):
     """Cleaned customer table (from data_cleaning_clients) with the requested fields."""

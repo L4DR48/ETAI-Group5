@@ -14,8 +14,8 @@ cv:
   # purchases, validate on the next block. Random folds would train on a customer's future.
   n_splits: 3
   initial_train_fraction: 0.6           # first fold trains on the earliest 60% of the rows
-  # V13 excludes the gap purchases from training and repair history. The first test
-  # purchase is 98 days after the last training purchase.
+  # Purchases in the 90-day gap are excluded from training and from the cleaning history
+  # (the first test purchase is 98 days after the last training purchase)
   label_horizon_days: 90
   gap_rows_as_history: false
   metrics: ["accuracy", "balanced_accuracy", "precision", "recall", "f1", "fbeta_2", "roc_auc", "average_precision"]
@@ -34,12 +34,8 @@ threshold:
   grid: {low: 0.05, high: 0.95, step: 0.01}
 
 preprocessing:
-  # Originally: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes", 
-  #"Total Desc_ Global", "Total Desc_ Linha", "Custo", "N_ Detalhes", "invoice_count_current_purchase", 
-  #"days_since_previous_purchase", "customer_tenure_days", "prior_purchase_count", "prior_total_spend", 
-  #"prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value", 
-  #"prior_mean_gap_days", "prior_std_gap_days", "purchase_count_30d", "spend_30d", "purchase_count_90d", 
-  #"spend_90d", "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d", "random_noise"]
+  # Removed from the original columns: Total Bruto, Total Liquido, Total Imp_, Total Portes, Total Desc_ Global,
+  # Custo, N_ Detalhes, invoice_count_current_purchase, random_noise
   numeric_features: [
     "Total a Pagar", "Total Desc_ Linha",
     "days_since_previous_purchase", "customer_tenure_days", "prior_purchase_count", "prior_total_spend",
@@ -48,20 +44,20 @@ preprocessing:
     "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d",
     "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d"
   ]
-  # Built by add_candidate_features (notebook 03). Originally: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "past_labels_known", "spend_trend", "count_trend", "purchase_month"]
-  # V13 keeps its original calendar and invoice inputs. The four new spending terms belong to Ridge.
+  # Built by add_candidate_features (notebook 03). Tried and dropped: past_labels_known, spend_trend,
+  # count_trend, purchase_month. The four spending features (annual_sin, ...) are for the spend model only.
   engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate",
                         "alignment", "peak_distance", "cost_fraction"]
   past_repeat_smoothing: 5                            # past_repeat_rate = (repeats + prior * m) / (n + m)
-  # Originally: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
+  # The six original categories plus weekday and month (engineered)
   categorical_features: ["payment_type", "salesperson", "commercial_zone",
                          "transport_method", "warehouse", "document_series",
                          "purchase_weekday", "purchase_month_category"]
 
-  # Near-duplicates (|Spearman| > 0.95 in train). Originally: ["Total Liquido", "Total Bruto", "spend_30d"]
+  # Near-duplicates (|Spearman| > 0.95 in train); Total Liquido and Total Bruto are no longer inputs
   drop_correlated: ["spend_30d"]
 
-  # log1p before scaling. Originally: ["Total a Pagar", "Total Bruto", "Total Liquido", "Total Imp_", "Total Portes", "Total Desc_ Global", "Total Desc_ Linha", "Custo", "N_ Detalhes", "days_since_previous_purchase", "prior_purchase_count", "prior_total_spend", "prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value", "prior_mean_gap_days", "prior_std_gap_days", "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d", "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d", "gap_ratio"]
+  # Long right tails (notebook 04): log1p before scaling
   log1p_columns: [
     "Total a Pagar", "Total Desc_ Linha",
     "days_since_previous_purchase", "prior_purchase_count", "prior_total_spend",
@@ -72,17 +68,15 @@ preprocessing:
     "gap_ratio",
   ]
   cap_quantiles: [null, 0.99]                         # upper cap only. null = no capping
-  # Originally: ["Total a Pagar", "Total Imp_", "Total Portes", "Total Desc_ Global", "Total Desc_ Linha", "Custo", "prior_total_spend", "prior_mean_purchase_value", "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value", "spend_90d", "spend_180d", "spend_365d"]
+  # Monetary inputs only (counts, gaps and flags are not capped)
   cap_columns: ["Total a Pagar", "Total Desc_ Linha", "prior_total_spend", "prior_mean_purchase_value",
                 "prior_std_purchase_value", "prior_min_purchase_value", "prior_max_purchase_value",
                 "spend_90d", "spend_180d", "spend_365d"]
   scaler: "robust"                                    # none | standard | robust (no effect on tree models)
   min_frequency: 20                                   # levels with fewer training rows -> "infrequent"
-  # Categorical encoder: onehot (one column per level) | target (each level -> mean target of its training
-  # rows, cross-fitted) | onehot_target (target encoding for the columns with more than target_encoder_min_levels
-  # levels, i.e. transport_method; one-hot for the rest) | ordinal (one integer per level, for trees) |
-  # count (each level -> its number of training rows) | native (no encoding: the levels reach the model as text;
-  # only for model type catboost, which encodes them itself). Compared in notebook 04, Section 6.
+  # onehot | target | onehot_target (target encoding for columns with more than target_encoder_min_levels
+  # levels, i.e. transport_method; one-hot for the rest) | ordinal | count | native (catboost only).
+  # Compared in notebook 04, Section 6.
   encoder: "onehot_target"
   target_encoder_min_levels: 20
   encoder_random_state: 42                            # TargetEncoder's internal cross-fitting folds
@@ -103,33 +97,30 @@ preprocessing:
     random_state: 42
 
 feature_selection:                                    # class 08, Section 6
-  enabled: false                                      # V13 uses the fixed feature list above.
+  enabled: false                                      # the final model uses the fixed feature list above
   # vote (VoteSelector: forest, boosting, L1) | multi_vote (MultiSelectorVote) | probe (ProbeSelector: keep only
   # the variables more important than random_noise)
   method: "probe"
   voters: ["f_test", "mutual_info", "random_forest", "rfe"]   # multi_vote only: at least 3 of these
-  # vote: an int, 1 (keep almost all) .. 3 (keep only unanimous). multi_vote: "majority" (len(voters) // 2 + 1)
-  # or an int between 1 and len(voters). With multi_vote and the 4 voters above, 2 means "2 of 4" and
-  # "majority" means 3 of 4.
+  # vote: 1 (keep almost all) .. 3 (unanimous); multi_vote: "majority" or an int up to len(voters)
   min_votes: 2
   random_state: 42
   lasso_alpha: 0.01                                   # L1 voter for the regression task (Lasso)
-  search_space:                                       # tuned together with the model when tuning is on (method vote;
-    select__min_votes: {type: int, low: 1, high: 3}   # with multi_vote, min_votes is tuned from 2 to len(voters))
-  # method probe (the idea of Boruta: Kursa & Rudnicki, 2010): a variable stays only if it beats a column of pure
-  # noise. main.py adds the probe column to the inputs when this method is on; the selector always drops it.
-  # Nothing here is tuned: the rule is fixed, not chosen on F1.
+  search_space:                                       # tuned with the model (method vote)
+    select__min_votes: {type: int, low: 1, high: 3}
+  # probe (the idea of Boruta: Kursa & Rudnicki, 2010): keep a variable only if it beats random_noise. Not tuned.
   probe:
     column: "random_noise"
     n_repeats: 10                                     # forests (a new seed each) and shuffles per variable
     min_wins: null                                    # null: beat the probe's mean importance | k: beat it in >= k of n_repeats
     holdout_fraction: 0.25                            # latest share of each fold's training rows, where importance is measured
     group_categoricals: true                          # one-hot columns judged together, as their original variable
-    forest_params: {n_estimators: 200, min_samples_leaf: 14, max_features: "sqrt", class_weight: balanced}   # V06's tuned forest
+    forest_params: {n_estimators: 200, min_samples_leaf: 14, max_features: "sqrt", class_weight: balanced}   # an earlier tuned forest
 
 model:
   type: "random_forest"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest" | "xgboost" | "extra_trees" | "mlp" | "catboost" | "voting" (see below)
-  # V13 keeps the forest fixed. The F1 threshold is estimated again on each run.
+  # Final model: the forest with the hyperparameters tuned earlier (trial 44, README); the F1 threshold is
+  # chosen again on each run
   params: {n_estimators: 200, max_depth: 19, min_samples_leaf: 10, max_features: sqrt,
            random_state: 42, n_jobs: 5, class_weight: balanced}
   # logistic_regression:    {max_iter: 2000, class_weight: balanced}
@@ -147,12 +138,8 @@ model:
   # catboost:               {iterations: 500, depth: 6, auto_class_weights: Balanced, random_state: 42}
   #                         with preprocessing.encoder: "native", so CatBoost encodes the categoricals itself
   #
-  # Soft-voting ensemble (class on ensembles): averages the members' predicted probabilities, then the
-  # threshold is applied to that average. Each member is any type above, with its own name. With tuning on,
-  # the search space is built from each member type's search space (model__rf__max_depth, ...) plus
-  # model__weights (the first member's weight, 0.5-1.0; the second gets 1 - that, so 1.0 = the first member
-  # alone and the second never gets the larger share), inside the nested CV. Put the main model first.
-  # voting(rf+hgb) was more stable (std 0.013) but not better than the random forest alone (0.765 vs 0.768).
+  # Soft-voting ensemble: averages the members' probabilities; tuning searches each member's space plus the
+  # first member's weight (0.5-1.0). voting(rf+hgb) was more stable (std 0.013) but not better (0.765 vs 0.768).
   # type: "voting"
   # members:
   #   - {name: "rf",  type: "random_forest",          params: {n_estimators: 200, random_state: 42, n_jobs: -1, class_weight: balanced}}
@@ -160,7 +147,7 @@ model:
   # weights: [1, 1]
 
 tuning:
-  enabled: false                                     # V13 uses the fixed parameters above
+  enabled: false                                     # the final model uses the fixed parameters above
   n_trials: 50                                       # 100 trials gave the same F1 (0.762)
   n_splits: 3                                        # inner folds for threshold selection and optional tuning
   random_state: 42                                  # seeds the sampler and those folds
