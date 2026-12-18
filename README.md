@@ -9,7 +9,7 @@ For each purchase, the **V44 Random Forest** predicts whether the customer will 
 
 Scores are means across three chronological validation periods. The ± values show the sample standard deviation across periods. The [official metadata](models/best/metadata.json) records both runs, including their fold scores, inputs, settings and library versions. It also holds the per-period Ridge scores.
 
-[Setup](#environment-setup) · [Run predictions](#using-the-shared-models) · [Train locally](#training-and-reviewing-a-candidate) · [Validation](#repurchase-classifier) · [Spend model](#predicting-spend-over-the-next-90-days) · [App](#client-interface) · [Tests](#tests-and-consistency-checks)
+[Setup](#environment-setup) · [Run predictions](#using-the-shared-models) · [Train locally](#training-and-reviewing-a-candidate) · [Classifier](#repurchase-classifier-v44-random-forest) · [Spend model](#spend-model-ridge) · [App](#client-interface) · [Tests](#tests-and-consistency-checks)
 
 ## Environment setup
 
@@ -174,9 +174,9 @@ matches the output from a fresh checkout.
 
 Each task has a Git-ignored `local/` folder for new reports, plots and scores. The terminal scoreboard includes both local and reviewed runs. The shared CSVs and `final/` folders are reviewed snapshots. When promoting a new official model, update its shared results and check the run ID against [metadata.json](models/best/metadata.json).
 
-## Repurchase classifier
+## Repurchase classifier: V44 Random Forest
 
-### Comparing classification models 
+### Initial model comparison
 
 We first compared six classifiers on the same three chronological validation periods. Each was tuned, with robust scaling, median imputation and no feature selection. The table shows mean F1 across the periods. This early comparison used the inputs available then, so the scores are lower than V44's. The [run log](results/classification/runs_classification.csv) records every run.
 
@@ -241,7 +241,7 @@ of the phase difference from earlier purchases, including one neutral observatio
 Cost divided by positive net sales gives the cost fraction, with zero for missing or
 undefined ratios.
 
-### Validation and the saved threshold
+### Final V44 results: validation and the saved threshold
 
 For each period, the training window ends more than 90 days before validation. We exclude purchases in the gap from both fitting and history repairs. We fit preprocessing within the training window and use three earlier splits to select a threshold for that period.
 
@@ -271,7 +271,7 @@ Across the three validation periods, V44 missed 216 returns and predicted 511 re
 
 The error rate was lowest among purchases with extensive history. These groups describe the observed validation periods. They do not measure how an individual customer's behaviour would change after an intervention.
 
-## Predicting spend over the next 90 days
+## Spend model: Ridge
 
 Ridge trains on the **3,560 purchases** followed by a return with a known or verified spending amount. Its validation metrics describe this group, so they exclude errors from the classifier. At prediction time, the classification CSV decides which purchases receive spend estimates. The two geographic inputs added to V44, `country_or_region` and `commercial_region`, are excluded from Ridge. Both models use `island_missing`.
 
@@ -398,12 +398,12 @@ estimate for the next 90 days. Batch summaries show the mean probability-weighte
 per purchase (return probability × spend if the customer returns) and the number of distinct customers. Adding predictions for the
 same customer could count the same spending twice when 90-day windows overlap.
 
-### macOS and Linux
+### Run the app on macOS and Linux
 ```bash
 venv/bin/python -m streamlit run app.py
 ```
 
-### Windows PowerShell
+### Run the app on Windows PowerShell
 ```powershell
 .\venv\Scripts\python.exe -m streamlit run app.py
 ```
