@@ -230,6 +230,7 @@ results/*
 !results/runs_regression.csv
 !results/runs.csv
 !results/run_20261214_102650.txt
+!results/run_20261218_213144.txt
 !results/regression/
 models/*
 !models/best/

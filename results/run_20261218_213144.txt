@@ -1,0 +1,70 @@
+Run: 20261218_213144
+Data: data/train.csv  target=repeat_purchase_90d
+Model: random_forest  params={'n_estimators': 200, 'max_depth': 19, 'min_samples_leaf': 10, 'max_features': 'sqrt', 'random_state': 42, 'n_jobs': 5, 'class_weight': 'balanced'}
+Engineered features: ['gap_ratio', 'tax_rate', 'island_missing', 'past_repeat_rate', 'alignment', 'peak_distance', 'cost_fraction']
+Preprocessing: scaler=robust  numeric imputer=median  anomaly=none
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=False
+Metrics: ['accuracy', 'balanced_accuracy', 'precision', 'recall', 'f1', 'fbeta_2', 'roc_auc', 'average_precision']  selection metric: f1
+Threshold: chosen on validation predictions (all validation folds pooled; choose_on=all), grid {'low': 0.05, 'high': 0.95, 'step': 0.01}
+Feature selection: off
+Tuning: off
+============================================================
+
+Time-based folds:
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Hyperparameters from config.yaml: {'n_estimators': 200, 'max_depth': 19, 'min_samples_leaf': 10, 'max_features': 'sqrt', 'random_state': 42, 'n_jobs': 5, 'class_weight': 'balanced'}
+
+Cross-validation (3 time-based folds, selection metric: f1)
+
+ fold  threshold  train  validation   gap  accuracy  balanced_accuracy  precision  recall    f1  fbeta_2  roc_auc  average_precision
+    1      0.340  0.837       0.736 0.101     0.659              0.652      0.611   0.926 0.736    0.840    0.825              0.853
+    2      0.350  0.844       0.772 0.072     0.713              0.694      0.684   0.885 0.772    0.836    0.822              0.861
+    3      0.410  0.845       0.789 0.057     0.726              0.695      0.744   0.839 0.789    0.818    0.812              0.872
+
+                   mean   std
+accuracy          0.699 0.035
+balanced_accuracy 0.680 0.025
+precision         0.680 0.067
+recall            0.884 0.044
+f1                0.766 0.027
+fbeta_2           0.831 0.011
+roc_auc           0.820 0.007
+average_precision 0.862 0.010
+
+f1: train-validation gap mean = +0.077
+
+Each validation threshold was selected on inner time folds of its training window. The final threshold uses training predictions across folds (rule=all).
+Mean validation f1: 0.76553. Configured model threshold: 0.43.
+No-model floor (class proportion for everyone, same folds): f1 = 0.715 at threshold 0.50
+
+Validation predictions of all folds (threshold: 0.34, 0.35, 0.41):
+
+        predicted 0  predicted 1
+true 0          541          605
+true 1          172         1270
+
+              precision    recall  f1-score   support
+
+           0       0.76      0.47      0.58      1146
+           1       0.68      0.88      0.77      1442
+
+    accuracy                           0.70      2588
+   macro avg       0.72      0.68      0.67      2588
+weighted avg       0.71      0.70      0.68      2588
+
+
+Validation errors by purchase history:
+                 purchases  errors  missed_returns  false_alarms  error_rate
+prior purchases                                                             
+0-1                    228      81              31            50       35.5%
+2-19                  1069     418             121           297       39.1%
+20-49                  781     232              20           212       29.7%
+50+                    510      46               0            46        9.0%
+Final model: random_forest refit on all 6469 training rows; decision threshold 0.43.
+
+Scoreboard:
+            run         model  tuned imputer feature_selection  threshold threshold_rule    f1   std  untuned  floor
+20261218_213144 random_forest  False  median               off      0.430            all 0.766 0.027    0.766  0.715
