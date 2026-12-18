@@ -477,6 +477,56 @@ The app uses the training sample saved with the model for individual explanation
 
 Use the score to identify purchases worth reviewing. For example, a long usual gap may suggest testing a reminder before the next expected purchase. A low score alone cannot tell us whether a discount or reminder will bring the customer back. A controlled campaign with an untreated comparison group could measure that effect.
 
+## Explaining the Ridge spend model
+
+These figures explain the official Ridge (run `20261217_212515`). We rebuilt it with `python main_regression.py` and `regression.explain.enabled: true` (run `20261218_203837`). The rebuild selected the same penalty (`alpha = 182.57`) and gives the same spend for all 683 predicted returners (largest difference €0.00), so it explains the submitted spend file. The copies shown below are in [docs/explain/ridge/](docs/explain/ridge/).
+
+**What is explained.** SHAP and LIME explain the Ridge estimate, before the nonpositive fallback and the 50/50 annual rule. The rule half needs no explanation: when annual spend is positive, the delivered amount is the average of the Ridge estimate and `spend_365d / 4`. Because Ridge is linear, SHAP (LinearExplainer) is exact here: each contribution is the coefficient times the distance from the average training returner, and the contributions add up to the estimate. The reference, the average Ridge estimate over the training returners, is **€1,399.05**.
+
+### What drives the spend estimate
+
+**Permutation importance** measures the increase in validation RMSE, in euros, when a feature is shuffled. Each period uses a model fitted on its earlier returners, with five shuffles per feature. **SHAP** averages absolute contributions over 300 test purchases.
+
+![Ridge permutation importance on validation periods and mean absolute SHAP on 300 test purchases](docs/explain/ridge/rankings.png)
+
+| Rank | Largest validation RMSE increase | Mean increase ± SD | Largest mean absolute SHAP | EUR |
+|---|---|---:|---|---:|
+| 1 | `historical_pace` | €224.5 ± 87.8 | `spend_365d` | 399.4 |
+| 2 | `spend_90d` | €186.0 ± 165.5 | `prior_total_spend` | 340.6 |
+| 3 | `spend_365d` | €135.4 ± 89.0 | `historical_pace` | 330.4 |
+
+**Past spending drives the amount.** Shuffling the four spending columns together (`prior_total_spend`, `spend_90d`, `spend_180d`, `spend_365d`) raised RMSE by **€753 ± 237**, far more than any single column. Purchase counts and recency barely matter here: shuffling them as groups changed RMSE by €2.6 ± 13.3 and €1.1 ± 2.1. They decide *whether* a customer returns, which is the classifier's job, not *how much* a returner spends.
+
+**Of the four spending features, only `historical_pace` helps consistently.** `annual_sin` (€115.8 ± 142.2), `recent_excess` (€32.8 ± 75.7) and `annual_cos` (€9.1 ± 66.8) have standard deviations larger than their means: they lower the error in some periods and raise it in others. Together the four features lowered mean RMSE by €78 (see [Adding four spending features](#adding-four-spending-features)), but most of that gain is not reliable feature by feature.
+
+![Ridge SHAP contributions for individual test purchases, coloured by feature value](docs/explain/ridge/shap_beeswarm.png)
+
+**Directions.**
+
+- Higher spending in the last year, last 90 days and over the customer's lifetime, a faster historical pace and a larger maximum purchase all raise the estimate.
+- **Season.** `annual_sin` is annual spend times the sine of the purchase date, which is positive from January to June. Its contribution is negative for large positive values: after a January–June purchase, the estimate is lower for the same annual spend. In train, the next 90 days of a returner with positive annual spend came to a median 0.73 × a quarter of their annual spend after January–June purchases (1,254 purchases), against 1.07 × after July–December purchases (1,843), and 1.29 × after August–October purchases.
+- **Recent bursts fade.** A high `recent_excess` (spending more lately than the customer's usual basket implies) lowers the estimate: a strong quarter tends to be followed by a quieter one.
+- **Holding past spend fixed**, more past purchases, a longer tenure and a larger current invoice (`Total a Pagar`) lower the estimate, while larger line discounts raise it. These inputs are strongly correlated with the spending columns, so each sign describes the effect with the others held fixed. Read them together, not one at a time.
+
+### Two test purchases
+
+Both purchases are predicted returners in the V44 file. The delivered amount averages the Ridge estimate with `spend_365d / 4`.
+
+![Ridge explanation for purchase 10006588, a high spend estimate](docs/explain/ridge/row_10006588.png)
+
+**Purchase 10006588 · Ridge €5,405 · delivered €7,034.53.** The customer spent €34,656 in the previous year (+€1,747), has a historical pace of €5,421 per 90 days (+€1,027), received €1,663 of line discounts on this purchase (+€950) and spent €7,071 in the last 90 days (+€920). The purchase was made on 6 June, in the half of the year after which spending slows, so the seasonal term lowers the estimate (−€816). LIME picks the same spending inputs in the same directions (R² 0.49), but its local estimate (€3,150) is far from Ridge's, so its weights are approximate. The delivered amount is the average of €5,405.08 and €8,663.98 (a quarter of annual spend).
+
+![Ridge explanation for purchase 10000035, a low spend estimate](docs/explain/ridge/row_10000035.png)
+
+**Purchase 10000035 · Ridge €248 · delivered €176.18.** The customer has 92 earlier purchases (−€287) but spent only €417 in the last year (−€280) and €58 in the last 90 days (−€190), with a historical pace of €330 per 90 days (−€255). Transport method 33 lowers it further (−€264). LIME's R² is 0.12, too low to use, so we rely on SHAP. The delivered amount is the average of €248.12 and €104.24.
+
+### What this means for the commercial team
+
+- **The forecast follows the customer's spending rate.** Large recent and long-run spenders are the accounts to prioritise for retention and account management. The customer's location does not enter the spend model.
+- **Plan for the season.** For the same annual spend, the 90 days after a January–June purchase are usually quieter, and the 90 days after an August–October purchase busier.
+- **Don't extrapolate a strong quarter.** Spending above the usual basket tends to fall back.
+- **Combine both models.** Probability of returning × spend if the customer returns gives the expected value of a customer, which the app's batch summaries use. As with the classifier, these are associations: they do not show what a campaign would change.
+
 ## Dataset
 
 | File | Contents |
