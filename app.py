@@ -69,16 +69,16 @@ FEATURE_GROUPS = {
         **{f"{kind}_{days}d": label.format(days) for days in (30, 90, 180, 365) for kind, label in
            (("purchase_count", "Purchases in the last {} days"), ("spend", "Spend in the last {} days (EUR)"))},
         "past_repeat_rate": "Past repeat rate",
-        "recent_excess": "Recent spending above or below the usual basket value (EUR)",
-        "historical_pace": "Long-term spending pace per 90 days (EUR)"},
+        "recent_excess": "Recent spend above the usual basket (EUR)",
+        "historical_pace": "Lifetime spend per quarter (EUR)"},
     "Timing": {
         "days_since_previous_purchase": "Days since the last purchase", "customer_tenure_days": "Days as a customer",
         "prior_mean_gap_days": "Usual days between purchases",
         "prior_std_gap_days": "Variation of the days between purchases",
         "gap_ratio": "Wait since the last purchase, compared with usual",
         "alignment": "Fit with the customer's usual season", "peak_distance": "Closeness to the seasonal peak",
-        "annual_sin": "Annual spend scaled by the seasonal sine",
-        "annual_cos": "Annual spend scaled by the seasonal cosine",
+        "annual_sin": "Annual spending cycle (sine)",
+        "annual_cos": "Annual spending cycle (cosine)",
         "purchase_weekday": "Day of the week", "purchase_month_category": "Month"},
 }
 LABELS = {col: label for group in FEATURE_GROUPS.values() for col, label in group.items()}
@@ -278,7 +278,7 @@ def history_edits():
     return edits
 
 
-def customer_card(customer_ids, new_id):
+def customer_card(customer_ids, new_id, first_date, last_date):
     """Who buys and when. Outside the form: the history below is filled from these two, so it must follow
     them at once."""
     with st.container(border=True):
@@ -293,7 +293,10 @@ def customer_card(customer_ids, new_id):
             customer_id = new_id
             columns[0].text_input("Customer ID", str(new_id), disabled=True, help="A new ID, with no past purchases.")
         columns[1].date_input("Purchase date", key="f_date", persist_state="session",
-                              help="The customer history is counted up to this date.")
+                              min_value=first_date, max_value=last_date,
+                              help="The customer history is counted up to this date. "
+                                   f"Between {first_date:%d %b %Y} and {last_date:%d %b %Y}: "
+                                   "the history comes from train.csv.")
     return customer_id
 
 
@@ -356,17 +359,23 @@ def new_purchase_page():
     customer_ids = sorted(history["customer_id"].dropna().unique().tolist())
     new_id = int(max(customer_ids)) + 1                                  # an ID no train purchase has
     state = st.session_state
+    test_dates = pd.to_datetime(test_purchases()["purchase_date"])
+    first_date = pd.to_datetime(history["purchase_date"]).min().date()  # the period the models can handle
+    last_date = test_dates.max().date()
     defaults = {"customer_kind": "Returning", "f_customer": customer_ids[0], "result": None,
-                "f_date": pd.to_datetime(test_purchases()["purchase_date"]).min().date(),
+                "f_date": test_dates.min().date(),
                 "f_total": float(history["Total a Pagar"].median()), "f_discount": 0.0,
                 **{f"f_{col}": history[col].mode()[0] for col in CATEGORICALS}}
     for key, value in defaults.items():
         state.setdefault(key, value)
+    # A stored date outside the period (e.g. kept from older data) goes back to the default
+    if state["f_date"] is None or not first_date <= state["f_date"] <= last_date:
+        state["f_date"] = defaults["f_date"]
 
     page_header("New purchase", "Will this customer buy again in the next 90 days, and how much would they spend?")
     left, right = st.columns([5, 6], gap="medium")
     with left:
-        customer_id = customer_card(customer_ids, new_id)
+        customer_id = customer_card(customer_ids, new_id, first_date, last_date)
         with st.form("purchase_form", border=False):                     # nothing reruns until Predict is pressed
             purchase_card(levels)
             purchase = purchase_from_form(customer_id)
@@ -1036,6 +1045,31 @@ def customers_page():
 
 # --- Page: about the model ------------------------------------------------------------------------
 
+def spend_scores(model):
+    """The spend model's validation scores, all read from its saved metadata."""
+    metrics, meta = model["metrics"], model.get("metadata") or {}
+    board, rmse = meta.get("scoreboard") or {}, (meta.get("metrics") or {}).get("rmse") or {}
+    rule = ((meta.get("config") or {}).get("regression") or {}).get("rule") or {"column": "spend_365d", "divisor": 4}
+    rule_name = f"{rule['column']} / {rule['divisor']}"
+    st.subheader("How much would they spend?", icon=":material/euro:", anchor=False)
+    cards = st.columns(5)
+    cards[0].metric("Average error (MAE)", f"{metrics.get('MAE', np.nan):,.0f} EUR", border=True)
+    cards[1].metric("Error that weighs large misses more (RMSE)", f"{metrics.get('RMSE', np.nan):,.0f} EUR",
+                    border=True)
+    cards[2].metric("R²", f"{metrics.get('R2', np.nan):.3f}", border=True,
+                    help="Share of the differences in spend between customers that the model explains (1 = all).")
+    cards[3].metric("Spread over the folds", f"± {rmse.get('std', np.nan):,.0f} EUR", border=True,
+                    help="How much the RMSE changes between periods.")
+    cards[4].metric("Without the model", f"{board.get('rule', np.nan):,.0f} EUR", border=True,
+                    help=f"RMSE of the rule {rule_name}. Predicting the mean spend for everyone gives "
+                         f"{board.get('floor', np.nan):,.0f} EUR.")
+    folds = [fold["rmse"] for fold in meta.get("fold_scores") or [] if pd.notna(fold.get("rmse"))]
+    name = str(meta.get("model") or board.get("model") or "").replace("_", " ").capitalize()
+    st.caption(f"Run {model.get('run', '?')} · {name} · tuned: {'yes' if board.get('tuned') else 'no'} · "
+               f"RMSE per period, oldest first: {', '.join(f'{v:,.0f}' for v in folds)} EUR · "
+               "measured on customers who returned")
+
+
 def about_page():
     page_header("About the model", "How good the predictions are, what they use and where to be careful.")
     bundle = artifacts["bundle"]
@@ -1055,11 +1089,7 @@ def about_page():
     else:
         st.info("The validation scores of this model's run are not in results/runs.csv.", icon=":material/info:")
     if regression and regression.get("metrics"):
-        metrics = regression["metrics"]
-        st.subheader("How much would they spend?", icon=":material/euro:", anchor=False)
-        cards = st.columns(2)
-        cards[0].metric("Average error (MAE)", f"{metrics.get('MAE', np.nan):,.0f} EUR", border=True)
-        cards[1].metric("Error that weighs large misses more (RMSE)", f"{metrics.get('RMSE', np.nan):,.0f} EUR", border=True)
+        spend_scores(regression)
 
     with st.container(border=True):
         card_header("Can you trust the probabilities?", "verified", "How to read this",
@@ -1089,12 +1119,23 @@ def about_page():
     left, right = st.columns(2, gap="medium")
     with left.container(border=True, height="stretch"):
         card_header("What the model looks at", "checklist")
-        groups = {name: [col for col in group if col in bundle["features"]] for name, group in FEATURE_GROUPS.items()}
-        groups["Other"] = [col for col in bundle["features"] if col not in LABELS]
+        repeat, spend = list(bundle["features"]), list((regression or {}).get("features") or [])
+        used = list(dict.fromkeys(repeat + spend))
+        groups = {name: [col for col in group if col in used] for name, group in FEATURE_GROUPS.items()}
+        groups["Other"] = [col for col in used if col not in LABELS]
+
+        def badge(col):
+            if not spend or (col in repeat and col in spend):
+                return f":gray-badge[{label_of(col)}]"
+            return f":blue-badge[{label_of(col)} · repeat]" if col in repeat else f":orange-badge[{label_of(col)} · spend]"
+
+        if spend:
+            st.caption("Untagged inputs feed both models. **repeat**: only the return model; "
+                       "**spend**: only the spend model.")
         for name, columns in groups.items():
             if columns:
                 st.markdown(f"**{name}**")
-                st.markdown(" ".join(f":gray-badge[{label_of(col)}]" for col in columns))
+                st.markdown(" ".join(badge(col) for col in columns))
     with right.container(border=True, height="stretch"):
         card_header("Where to be careful", "warning")
         st.markdown(
@@ -1106,6 +1147,8 @@ def about_page():
             "- **New customers are harder.** First purchases are only 603 of the 6,469 training purchases.\n"
             "- **Some details are filled in.** The form doesn't ask for tax amounts, so the tax rate is the training "
             "median. For customers outside the lookup, geography is missing and the island counts as unrecorded.\n"
+            "- **A blank purchase cost counts as a cost share of 0.** Fill in the cost (and the net sales value) "
+            "under More details when you know it.\n"
             "- **Good for ranking, not exact.** Use the probability to compare customers, not as an exact frequency.")
 
 
