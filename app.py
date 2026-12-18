@@ -255,7 +255,8 @@ def purchase_from_form(customer_id):
     """The purchase typed in the form. Its history is rebuilt from train.csv (src/client.py)."""
     return {"customer_id": customer_id, "purchase_date": st.session_state["f_date"].isoformat(),
             "Total a Pagar": st.session_state["f_total"], "Total Desc_ Linha": st.session_state["f_discount"],
-            **{col: st.session_state[key] for col, key in (("Custo", "f_cost"), ("Total Liquido", "f_net"))
+            **{col: st.session_state[key] for col, key in (("Custo", "f_cost"), ("Total Liquido", "f_net"),
+                                                                      ("Total Imp_", "f_tax"))
                if st.session_state[key] is not None},
             **{col: (np.nan if st.session_state[f"f_{col}"] == MISSING else st.session_state[f"f_{col}"])
                for col in CATEGORICALS}}
@@ -309,13 +310,17 @@ def purchase_card(levels):
         for col, container in zip(FORM_CATEGORICALS, columns[1:]):
             category_select(col, levels, container)
         with st.expander("More details"):
-            cost, net = st.columns(2)
+            cost, net, tax = st.columns(3)
             cost.number_input("Purchase cost (EUR)", min_value=0.0, value=None, step=0.01,
                               key="f_cost", placeholder="Optional", persist_state="session",
                               help="The company's cost for this purchase (Custo).")
             net.number_input("Net sales value (EUR)", min_value=0.0, value=None, step=0.01,
                              key="f_net", placeholder="Optional", persist_state="session",
                              help="Sales after discounts, before tax (Total Liquido).")
+            tax.number_input("Tax (EUR)", min_value=0.0, value=None, step=0.01,
+                             key="f_tax", placeholder="Optional", persist_state="session",
+                             help="The tax on this purchase (Total Imp_). With the net sales value it gives the tax "
+                                  "rate; left blank, the tax rate is the training median.")
             columns = st.columns(2)
             columns[0].number_input("Line discount (EUR)", min_value=0.0, step=1.0, key="f_discount",
                                     persist_state="session", help="The discount on the lines (Total Desc_ Linha).")
@@ -387,6 +392,7 @@ def new_purchase_page():
                                       key="reset_history", help="Go back to the recorded history.")
     # Clear old results as soon as the purchase, history or model changes.
     inputs = (state["history_key"], state["f_total"], state["f_discount"], state["f_cost"], state["f_net"],
+              state["f_tax"],
               tuple(state[f"f_{col}"] for col in CATEGORICALS), tuple(edits.items()), RUNS)
     if state.get("prediction_inputs") != inputs:
         state["result"] = None
@@ -1045,6 +1051,28 @@ def customers_page():
 
 # --- Page: about the model ------------------------------------------------------------------------
 
+def dropped_columns(model):
+    """The inputs the saved pipeline removes in its first step (near-duplicates, drop_correlated)."""
+    if not model:
+        return []
+    step = model["pipeline"].named_steps["prep"].named_steps.get("drop_correlated")
+    return list((getattr(step, "kw_args", None) or {}).get("columns") or [])
+
+
+@st.cache_data
+def near_copy(column, candidates):
+    """The model input most correlated with `column` in train.csv (|Spearman|), the reason it was removed."""
+    numeric = [col for col in candidates if col != column and col in history.columns
+               and pd.api.types.is_numeric_dtype(history[col])]
+    if not numeric:
+        return None
+    return history[numeric].corrwith(history[column], method="spearman").abs().idxmax()
+
+
+def plain_label(col):
+    return re.sub(r" \(EUR\)$", "", label_of(col))
+
+
 def spend_scores(model):
     """The spend model's validation scores, all read from its saved metadata."""
     metrics, meta = model["metrics"], model.get("metadata") or {}
@@ -1119,7 +1147,9 @@ def about_page():
     left, right = st.columns(2, gap="medium")
     with left.container(border=True, height="stretch"):
         card_header("What the model looks at", "checklist")
-        repeat, spend = list(bundle["features"]), list((regression or {}).get("features") or [])
+        repeat_dropped, spend_dropped = dropped_columns(bundle), dropped_columns(regression)
+        repeat = [col for col in bundle["features"] if col not in repeat_dropped]
+        spend = [col for col in (regression or {}).get("features") or [] if col not in spend_dropped]
         used = list(dict.fromkeys(repeat + spend))
         groups = {name: [col for col in group if col in used] for name, group in FEATURE_GROUPS.items()}
         groups["Other"] = [col for col in used if col not in LABELS]
@@ -1136,6 +1166,15 @@ def about_page():
             if columns:
                 st.markdown(f"**{name}**")
                 st.markdown(" ".join(badge(col) for col in columns))
+        for col in dict.fromkeys(repeat_dropped + spend_dropped):
+            if col not in history.columns:
+                continue
+            both = regression is not None and col in repeat_dropped and col in spend_dropped
+            which = "both models" if both else ("the return model" if col in repeat_dropped else "the spend model")
+            twin = near_copy(col, tuple(used))
+            reason = (f"it is almost a copy of {plain_label(twin)[0].lower() + plain_label(twin)[1:]}" if twin
+                      else "it is almost a copy of another input")
+            st.caption(f"{plain_label(col)} is removed by {which}: {reason}.")
     with right.container(border=True, height="stretch"):
         card_header("Where to be careful", "warning")
         st.markdown(
@@ -1145,7 +1184,7 @@ def about_page():
             "the days since the last purchase look too long and the last 365 days too quiet. Correct the customer "
             "history on the New purchase page.\n"
             "- **New customers are harder.** First purchases are only 603 of the 6,469 training purchases.\n"
-            "- **Some details are filled in.** The form doesn't ask for tax amounts, so the tax rate is the training "
+            "- **Some details are filled in.** Without the tax and the net sales value, the tax rate is the training "
             "median. For customers outside the lookup, geography is missing and the island counts as unrecorded.\n"
             "- **A blank purchase cost counts as a cost share of 0.** Fill in the cost (and the net sales value) "
             "under More details when you know it.\n"
