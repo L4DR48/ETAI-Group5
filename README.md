@@ -176,6 +176,21 @@ Each task has a Git-ignored `local/` folder for new reports, plots and scores. T
 
 ## Repurchase classifier
 
+### Comparing classification models 
+
+We first compared six classifiers on the same three chronological validation periods. Each was tuned, with robust scaling, median imputation and no feature selection. The table shows mean F1 across the periods. This early comparison used the inputs available then, so the scores are lower than V44's. The [run log](results/classification/runs_classification.csv) records every run.
+
+| Model | Mean F1 ± SD | Period 1 | Period 2 | Period 3 |
+|---|---:|---:|---:|---:|
+| **Random forest** | **0.7624 ± 0.0241** | 0.750 | 0.747 | 0.790 |
+| Histogram gradient boosting | 0.7581 ± 0.0285 | 0.730 | 0.757 | 0.787 |
+| Naive Bayes | 0.7559 ± 0.0246 | 0.734 | 0.751 | 0.782 |
+| XGBoost | 0.7532 ± 0.0312 | 0.735 | 0.736 | 0.789 |
+| AdaBoost | 0.7472 ± 0.0328 | 0.743 | 0.717 | 0.782 |
+| Logistic regression | 0.7353 ± 0.0350 | 0.710 | 0.720 | 0.775 |
+
+The random forest had the highest mean F1. We chose it for its score and then kept refining it. The log also holds single runs of other families, on later dates and settings that may differ from this comparison. These were a voting ensemble of random forest and histogram gradient boosting (0.7654), CatBoost (0.7628), an oblique random forest (0.7616), extra trees (0.7577) and an MLP (0.7407). None of those beat the random forest.
+
 ### How V12 informed V13
 
 The [original V12 training report](https://github.com/L4DR48/ETAI-Group5/blob/63ea1366003a56dd3a5e0c9229302fef1efb21db/results/run_20261214_102650.txt) records
