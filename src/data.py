@@ -793,7 +793,7 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     # Tried for the spend model and NOT used in the final one
     out["spend_pace_ratio"] = (data["spend_90d"] + 1) / (data["spend_365d"] / 4 + 1)
 
-    # purchase_month: month of the purchase, 1-12 (notebook 02 found a month effect)
+    # purchase_month: month of the purchase, 1-12 (notebook 03 found a month effect)
     dates = pd.to_datetime(data["purchase_date"])
     out["purchase_month"] = dates.dt.month
 
@@ -836,7 +836,7 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     return out
 
 def load_customers(path, fields):
-    """Cleaned customer table (from notebook 05_customer_data_cleaning) with the requested fields."""
+    """Cleaned customer table (from notebook 02_customer_data_cleaning) with the requested fields."""
     customers = pd.read_csv(path, dtype={"customer_id": "Int64", "customer_since_year": "Int64"})
     return customers[["customer_id"] + list(fields)]
 

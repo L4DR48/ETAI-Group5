@@ -20,7 +20,7 @@ cv:
   gap_rows_as_history: false
   metrics: ["accuracy", "balanced_accuracy", "precision", "recall", "f1", "fbeta_2", "roc_auc", "average_precision"]
   selection_metric: "f1"                # the Kaggle competition scores F1 (positive class: repeat_purchase_90d = 1)
-  imputation_strategies: [median, mean, knn, iterative, random_forest]   # compared in notebook 04, Section 4
+  imputation_strategies: [median, mean, knn, iterative, random_forest]   # compared in notebook 05, Section 4
 
 threshold:
   # The model gives a probability; "repeat" is predicted when it is >= the threshold. F1 depends on it,
@@ -48,7 +48,7 @@ preprocessing:
     "purchase_count_30d", "spend_30d", "purchase_count_90d", "spend_90d",
     "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d"
   ]
-  # Built by add_candidate_features (notebook 03). Originally: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "past_labels_known", "spend_trend", "count_trend", "purchase_month"]
+  # Built by add_candidate_features (notebook 04). Originally: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "past_labels_known", "spend_trend", "count_trend", "purchase_month"]
   # V13 keeps its original calendar and invoice inputs. The four new spending terms belong to Ridge.
   engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate",
                         "alignment", "peak_distance", "cost_fraction"]
@@ -82,7 +82,7 @@ preprocessing:
   # rows, cross-fitted) | onehot_target (target encoding for the columns with more than target_encoder_min_levels
   # levels, i.e. transport_method; one-hot for the rest) | ordinal (one integer per level, for trees) |
   # count (each level -> its number of training rows) | native (no encoding: the levels reach the model as text;
-  # only for model type catboost, which encodes them itself). Compared in notebook 04, Section 6.
+  # only for model type catboost, which encodes them itself). Compared in notebook 05, Section 6.
   encoder: "onehot_target"
   target_encoder_min_levels: 20
   encoder_random_state: 42                            # TargetEncoder's internal cross-fitting folds
@@ -91,14 +91,14 @@ preprocessing:
   no_history_ratio: 10                                # gap_ratio with < 2 past purchases: ~99th percentile ("very late")
 
   imputation:                                         # as in class 10
-    numeric_strategy: "median"                        # median | mean | knn | iterative | random_forest (chosen in notebook 04, Section 4)
+    numeric_strategy: "median"                        # median | mean | knn | iterative | random_forest (chosen in notebook 05, Section 4)
     n_neighbors: 5                                    # knn
     max_iter: 10                                      # iterative, random_forest
     n_estimators: 50                                  # random_forest
     random_state: 42                                  # seed for iterative and random_forest (reproducible)
 
   anomaly:                                            # class 12: optional anomaly score, the last preprocessing step
-    method: "none"                                    # none | isolation_forest | lof (chosen in notebook 04, Section 4)
+    method: "none"                                    # none | isolation_forest | lof (chosen in notebook 05, Section 4)
     n_neighbors: 20                                   # lof: larger than the largest group of identical rows
     random_state: 42
 
@@ -236,7 +236,7 @@ regression:
   # Use only training purchases for validation history, just as at prediction time.
   cv: {gap_rows_as_history: false}
   preprocessing:
-    # Keep the four shared inputs and add only the four spending features tested in notebook 03, Section 10.
+    # Keep the four shared inputs and add only the four spending features tested in notebook 04, Section 10.
     engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate",
                           "annual_sin", "annual_cos", "recent_excess", "historical_pace"]
     categorical_features: ["payment_type", "salesperson", "commercial_zone",

@@ -10,7 +10,7 @@ training purchase), so validation copies that:
     gap rows are included too, with their targets removed. The validation rows never use each
     other, as a test row never uses other test rows.
 
-time_folds is the function from notebook 04, Section 4, with the history rows added.
+time_folds is the function from notebook 05, Section 4, with the history rows added.
 """
 from dataclasses import dataclass, field
 

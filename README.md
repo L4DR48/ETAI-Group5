@@ -5,7 +5,7 @@
 ## Repository structure
 
 - `data/`: the supplied `train.csv`, `test.csv`, `clientes.csv` and `sample_submission.csv`.
-- `notebooks/`: data cleaning (01), EDA (02), feature engineering (03), preprocessing (04) and customer table cleaning (05).
+- Run the notebooks in order, starting with [01 Data cleaning](notebooks/01_data_cleaning.ipynb) and [02 Customer data cleaning](notebooks/02_customer_data_cleaning.ipynb), followed by [03 EDA](notebooks/03_eda.ipynb), [04 Feature engineering](notebooks/04_feature_engineering.ipynb) and [05 Preprocessing](notebooks/05_preprocessing.ipynb).
 - `src/`: the shared code for cleaning, features, preprocessing, validation, tuning, evaluation and explanations.
 - `main.py` / `main_regression.py`: train the classifier and the spend model.
 - `predict.py` / `predict_regression.py`: write the classification and spend predictions.
@@ -119,7 +119,7 @@ The training defaults in `config.yaml` reproduce the V13 Random Forest.
 Only Ridge adds `annual_sin`, `annual_cos`, `recent_excess` and `historical_pace`
 to its existing inputs. The fifth experimental term, `typical_quarter`, is excluded.
 See
-[notebook 03, Section 10](notebooks/03_feature_engineering.ipynb) for the formulas,
+[notebook 04, Section 10](notebooks/04_feature_engineering.ipynb) for the formulas,
 the feature comparisons and the limitations of reusing the three time periods.
 
 Run both training commands once, then use the local predictions and app.
@@ -502,4 +502,4 @@ SHAP, whose contributions add up exactly to the probability.
 
 - `data/train.csv`: one row per past purchase, with order totals, customer history features and the two targets, `repeat_purchase_90d` and `spend_next_90d`.
 - `data/test.csv`: the 986 purchases to score, with the same inputs and no targets. `data/sample_submission.csv` shows the Kaggle format (`ID,repeat_purchase_90d`).
-- `data/clientes.csv`: the 1,143 customers, with location, customer type and first year. Notebook 05 cleans it.
+- `data/clientes.csv`: the 1,143 customers, with location, customer type and first year. Notebook 02 cleans it.
