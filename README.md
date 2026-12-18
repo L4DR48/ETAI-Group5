@@ -75,10 +75,10 @@ Load only trusted model files. If the official files are missing, mixed across r
 | [predict.py](predict.py) and [predict_regression.py](predict_regression.py) | Generate the two CSV files from saved models |
 | [app.py](app.py) | Streamlit interface for individual purchases, batches and customer analysis |
 | [models/best/](models/best/) | Official models, run metadata and matching out-of-fold probabilities |
-| [results/](results/) | Historical run logs and selected reports. The shared regression report covers an earlier Ridge baseline. |
+| [results/](results/) | Run logs, final reports and explanation plots for both tasks. |
 | [scripts/](scripts/) | Optional helpers for validation probabilities and LIME stability |
 | [tests/](tests/) | Unit tests and separate consistency checks |
-| [docs/](docs/) | App screenshots and model explanation figures |
+| [docs/](docs/) | App screenshots and historical V13 figures |
 
 ### Notebooks
 
@@ -120,8 +120,6 @@ python main_regression.py
 python predict.py --local
 python predict_regression.py --local
 ```
-
-[Classification runs](results/runs.csv) and [regression runs](results/runs_regression.csv) track experiments. Use the run IDs in [metadata.json](models/best/metadata.json) to identify the official models. A local training run can change the latest row in a log without changing the model loaded by the app.
 
 | Command | Effect |
 | --- | --- |
@@ -167,11 +165,20 @@ different official classifier, update `output.submission_path` to a new version
 and regenerate both prediction files. Check that the selected Kaggle file
 matches the output from a fresh checkout.
 
+### Finding the results
+
+| Task | Reviewed runs | Final report | Final figures |
+|---|---|---|---|
+| Classification | [runs_classification.csv](results/classification/runs_classification.csv) | [V44 Random Forest](results/classification/final/run_20261218_151340.txt) | [V44 explanations](results/classification/final/explain_20261218_151340/) |
+| Regression | [runs_regression.csv](results/regression/runs_regression.csv) | [Ridge with the annual rule](results/regression/final/run_20261217_212515.txt) | [Ridge explanations](results/regression/final/explain_20261217_212515/) |
+
+Each task has a Git-ignored `local/` folder for new reports, plots and scores. The terminal scoreboard includes both local and reviewed runs. The shared CSVs and `final/` folders are reviewed snapshots. When promoting a new official model, update its shared results and check the run ID against [metadata.json](models/best/metadata.json).
+
 ## Repurchase classifier
 
 ### How V12 informed V13
 
-The [original V12 training report](results/run_20261214_102650.txt) records
+The [original V12 training report](https://github.com/L4DR48/ETAI-Group5/blob/63ea1366003a56dd3a5e0c9229302fef1efb21db/results/run_20261214_102650.txt) records
 run `20261214_102650` on 14 December 2026. Its references to `config.yaml`
 describe the configuration at the time.
 
@@ -181,7 +188,7 @@ three chronological folds and a 90-day label gap. In nested validation, each
 outer fold used parameters and a threshold selected on earlier data. The mean
 outer F1 was **0.768 ± 0.022** (report lines 42–59).
 
-We then ran a final search across the development data. [Trial 44](results/run_20261214_102650.txt#L61-L83)
+We then ran a final search across the development data. [Trial 44](https://github.com/L4DR48/ETAI-Group5/blob/63ea1366003a56dd3a5e0c9229302fef1efb21db/results/run_20261214_102650.txt#L61-L83)
 selected `max_depth=19`, `min_samples_leaf=10` and `max_features="sqrt"`,
 with a threshold of **0.39**. Its mean F1 of **0.775** was the highest score
 among the 100 trials on the same folds used for selection. It is an optimistic
@@ -267,7 +274,7 @@ The annual rule alone had mean validation RMSE €2,155.48. Predicting the train
 
 ### Historical regression experiments
 
-The next three tables document the original model, preprocessing and feature-selection decisions. These experiments used the earlier inputs before the nonpositive fallback, the four additional spending features and the 50/50 rule. The [regression log](results/runs_regression.csv) records their validation results. The [archived reports](https://github.com/L4DR48/ETAI-Group5/tree/6d1195e18d206224640b6e09b239f217e21fc225/results/regression) also report training scores and gaps. Monetary values are rounded to whole euros.
+The next three tables document the original model, preprocessing and feature-selection decisions. These experiments used the earlier inputs before the nonpositive fallback, the four additional spending features and the 50/50 rule. The [regression log](results/regression/runs_regression.csv) records their validation results. The [archived reports](https://github.com/L4DR48/ETAI-Group5/tree/6d1195e18d206224640b6e09b239f217e21fc225/results/regression) also report training scores and gaps. Monetary values are rounded to whole euros.
 
 #### Initial model comparison
 
@@ -345,7 +352,7 @@ Both runs use the same three validation periods and the same fallback for nonpos
 
 | Ridge run | Train RMSE | Validation RMSE ± SD | Gap | Validation MAE | Validation R² |
 |---|---:|---:|---:|---:|---:|
-| [Earlier Ridge 20261217_160642](results/regression/run_20261217_160642.txt) | 1,754.71 | 2,125.76 ± 59.69 | 371.05 | 1,235.65 | 0.50786 |
+| [Earlier Ridge 20261217_160642](results/regression/runs_regression.csv) | 1,754.71 | 2,125.76 ± 59.69 | 371.05 | 1,235.65 | 0.50786 |
 | [Official Ridge 20261217_212515](models/best/metadata.json) | 1,739.94 | 1,982.09 ± 127.61 | 242.15 | 1,166.18 | 0.57106 |
 
 Adding the four features and the annual rule lowered mean RMSE by €143.68 before rounding and narrowed the train–validation gap by €128.91. The standard deviation of validation RMSE rose from €59.69 to €127.61. These comparisons reuse the same three periods, so the improvement may be optimistic.
@@ -363,7 +370,7 @@ Set `regression.rule.weight` to `0` for a local training run without averaging. 
 To apply the same Ridge model to the historical V13 return decisions and keep the V44 spend file, run
 `python predict_regression.py submissions/ATI_Group_05_Version13.csv --output submissions/Version13_spend.csv`.
 
-Training writes its report and explanation figures under `results/regression/`. Set `regression.explain.ids` to select test purchases, or set `regression.explain.enabled` to `false` to skip the plots. The saved training sample also supports the app’s spend explanations.
+Training writes its report and explanation figures under `results/regression/local/`. Set `regression.explain.ids` to select test purchases, or set `regression.explain.enabled` to `false` to skip the plots. The saved training sample also supports the app’s spend explanations.
 
 ## Client interface
 
@@ -429,13 +436,13 @@ rebuilds only a local fixed-model CSV.
 
 ## Explaining the V44 classifier
 
-These figures come from the official Random Forest run `20261218_151340`. With `explain.enabled` set to `true`, `python main.py` writes new figures to `results/explain_<run>/`. The copies shown below are in [docs/explain/v44/](docs/explain/v44/). The older figures directly under `docs/explain/` describe V13.
+These figures come from the official Random Forest run `20261218_151340`. With `explain.enabled` set to `true`, `python main.py` writes new figures to `results/classification/local/explain_<run>/`. The [final figures](results/classification/final/explain_20261218_151340/) are saved alongside the V44 report. The older figures directly under `docs/explain/` describe V13.
 
 ### What drives the model overall
 
 **Permutation importance** measures the drop in validation ROC AUC when a feature is shuffled. Each period uses a model fitted on its earlier training rows, with five shuffles per feature. **SHAP** measures how much each input moves an individual probability away from a reference value. We average absolute contributions over 300 test purchases and combine one-hot levels by their original feature.
 
-![V44 permutation importance on validation periods and mean absolute SHAP on 300 test purchases](docs/explain/v44/rankings.png)
+![V44 permutation importance on validation periods and mean absolute SHAP on 300 test purchases](results/classification/final/explain_20261218_151340/rankings.png)
 
 | Rank | Largest validation AUC drop | Mean drop ± SD | Largest mean absolute SHAP | Probability units |
 |---|---|---:|---|---:|
@@ -455,7 +462,7 @@ These figures come from the official Random Forest run `20261218_151340`. With `
 
 The joint feature comparison in notebook 04 §8.2 found a **0.00604** mean F1 gain when adding country and region to V13. It cannot attribute that gain to either field alone.
 
-![V44 SHAP contributions for individual test purchases, coloured by feature value](docs/explain/v44/shap_beeswarm.png)
+![V44 SHAP contributions for individual test purchases, coloured by feature value](results/classification/final/explain_20261218_151340/shap_beeswarm.png)
 
 Higher annual purchase counts, higher annual spending and shorter usual gaps generally push the score upward. The seasonal inputs capture different patterns. [Notebook 03](notebooks/03_eda.ipynb) explores monthly repeat rates. `peak_distance` measures proximity to one of three reference peaks. `alignment` measures how closely a purchase matches the timing of the customer's earlier purchases within that cycle. A customer who buys at roughly four-month intervals may have high alignment but still return outside the 90-day window.
 
@@ -463,11 +470,11 @@ Higher annual purchase counts, higher annual spending and shorter usual gaps gen
 
 Both examples use the **0.44** deployment threshold. SHAP contributions are in probability units. **LIME** fits a small linear model around a purchase. Its local R² measures agreement with the forest around that example, independently of Ridge’s spending R².
 
-![V44 explanation for purchase 10000418, classified as a return](docs/explain/v44/row_10000418.png)
+![V44 explanation for purchase 10000418, classified as a return](results/classification/final/explain_20261218_151340/row_10000418.png)
 
 **Purchase 10000418 · 88.9% probability · predicted return.** The customer’s usual gap of about 31 days contributed +0.057, ten purchases in the previous year contributed +0.055 and the past repeat rate contributed +0.048. LIME also identified those three inputs. Its local estimate was 0.757 with R² 0.34.
 
-![V44 explanation for purchase 10002918, classified as no return](docs/explain/v44/row_10002918.png)
+![V44 explanation for purchase 10002918, classified as no return](results/classification/final/explain_20261218_151340/row_10002918.png)
 
 **Purchase 10002918 · 26.5% probability · predicted no return.** Cycle alignment contributed −0.046, a past repeat rate of 35% contributed −0.041 and a usual gap of about 139 days contributed −0.032. LIME estimated 0.379 with R² 0.27. For both examples, use the forest’s probability for the decision and treat LIME’s weights as approximate.
 

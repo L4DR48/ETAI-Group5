@@ -9,7 +9,7 @@ raw train.csv -> time-based folds, each cleaned like test.csv (src/validation.py
 -> optional tuning (Optuna, nested CV for the honest estimate)
 -> decision threshold chosen on the validation predictions
 -> final pipeline refit on all training rows, saved with its threshold for predict.py
--> report in results/ and a row in the scoreboard.
+-> report and run log in results/classification/local/.
 
 Then `python predict.py` writes the Kaggle submission without retraining.
 """
@@ -206,7 +206,8 @@ def main(argv=None):
            "mean": final_scores["validation"].mean(),
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
-    runs = save_scores(output.get("scoreboard", "results/runs.csv"), row)
+    runs = save_scores(output.get("scoreboard", "results/classification/local/runs_classification.csv"), row,
+                       reference=output.get("reference_scoreboard"))
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
     board = (same.sort_values("mean", ascending=False)
              [["run", "model", "tuned", "imputer", "feature_selection", "threshold", "threshold_rule", "mean", "std",
@@ -225,7 +226,7 @@ def main(argv=None):
     if explain_config.get("enabled", False):
         from src.explain import choose_rows, explain_global, explain_rows
         print("\nExplaining the final model (permutation importance, SHAP, LIME) ...", flush=True)
-        explain_dir = os.path.join(output.get("results_dir", "results"), f"explain_{run}")
+        explain_dir = os.path.join(output.get("results_dir", "results/classification/local"), f"explain_{run}")
         X_test = model_inputs(load_data(config["data"]["test_path"]), load_data(config["data"]["train_path"]),
                               customers, features, cv_config["label_horizon_days"], smoothing)
         explanations = explain_global(pipeline, X_all, folds, config, explain_dir, X_explain=X_test)
@@ -234,7 +235,7 @@ def main(argv=None):
         print(explanations)
         report += "\n" + explanations
 
-    path = save_run(output.get("results_dir", "results"), run, config, report)
+    path = save_run(output.get("results_dir", "results/classification/local"), run, config, report)
 
     # What predict.py and the app load; background = "an average purchase" for the app's SHAP and LIME
     model_path = output.get("model_path", "models/model.joblib")

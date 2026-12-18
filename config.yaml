@@ -291,7 +291,7 @@ regression:
         model__reg_lambda: {type: float, low: 0.01, high: 10.0, log: true}
         model__reg_alpha: {type: float, low: 0.001, high: 10.0, log: true}
 
-explain:                                            # class 14 (src/explain.py): plots in results/explain_<run>/
+explain:                                            # class 14 (src/explain.py): plots in each task’s local results folder
   enabled: true
   scoring: "roc_auc"                                # permutation importance metric: threshold-free (F1 depends on the threshold)
   n_repeats: 5                                      # permutation importance: shuffles per column and fold
@@ -313,13 +313,16 @@ explain:                                            # class 14 (src/explain.py):
 
 output:
   best_dir: "models/best"  # Reviewed models, metadata and matching validation predictions.
-  regression_scoreboard: "results/runs_regression.csv"
-  regression_results_dir: "results/regression"
+  # Reviewed CSVs are read for comparison. Experiments write only to local/.
+  reference_scoreboard: "results/classification/runs_classification.csv"
+  regression_reference_scoreboard: "results/regression/runs_regression.csv"
+  regression_scoreboard: "results/regression/local/runs_regression.csv"
+  regression_results_dir: "results/regression/local"
   regression_predictions_path: "submissions/regression_predictions.csv"   # ID, repeat_purchase_90d, spend_next_90d (predicted returners only)
-  results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
+  results_dir: "results/classification/local"   # each run's full report is saved here as a timestamped .txt file
   model_path: "models/model.joblib"                 # local experiments only
   submission_path: "submissions/ATI_Group_05_Version44.csv"   # ID, repeat_purchase_90d
-  scoreboard: "results/runs.csv"   # one row per run; delete it when the data, cleaning or folds change
+  scoreboard: "results/classification/local/runs_classification.csv"
 
 client:                                             # the client interface (streamlit run app.py; logic in src/client.py)
   # Local spend model saved by the regression script: a joblib dict with "pipeline" (predicts the spend of

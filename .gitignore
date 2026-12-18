@@ -225,12 +225,14 @@ data/processed/
 
 
 .DS_Store
-# Share scoreboards and the original V12 report that documents the V13 forest settings
+# Only reviewed scoreboards and final results are shared.
 results/*
-!results/runs_regression.csv
-!results/runs.csv
-!results/run_20261214_102650.txt
+!results/classification/
 !results/regression/
+results/*/*
+!results/classification/runs_classification.csv
+!results/regression/runs_regression.csv
+!results/*/final/
 models/*
 !models/best/
 models/best/*

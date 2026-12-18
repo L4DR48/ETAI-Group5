@@ -1,0 +1,187 @@
+Run: 20261217_212515  (regression)
+Data: data/train.csv  returners with a known spend  target=spend_next_90d (EUR)
+Model: ridge  params={'alpha': 1.0}
+Preprocessing: scaler=robust  encoder=onehot_target  numeric imputer=median  anomaly=none
+log1p on: ['days_since_previous_purchase', 'prior_purchase_count', 'prior_mean_gap_days', 'prior_std_gap_days', 'purchase_count_30d', 'purchase_count_90d', 'purchase_count_180d', 'purchase_count_365d', 'gap_ratio']
+Capping: off
+Engineered features: ['gap_ratio', 'tax_rate', 'island_missing', 'past_repeat_rate', 'annual_sin', 'annual_cos', 'recent_excess', 'historical_pace']
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=False
+Metrics: ['rmse', 'mae', 'r2']  selection metric: rmse (lower is better)
+Feature selection: off
+Tuning: Optuna, 50 trials per study, 3 inner folds, nested CV, random_state=42
+============================================================
+
+Spend recovery uses only each fold's training purchases. Inner scoring uses the outer training labels.
+
+Time-based folds (classification rows):
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Time-based folds of the spend model (returners with a known spend):
+  fold 1: train 2,077 returners (mean spend 1,684 EUR)   validation   435 returners (mean spend 2,217 EUR)
+  fold 2: train 2,539 returners (mean spend 1,771 EUR)   validation   478 returners (mean spend 2,081 EUR)
+  fold 3: train 2,942 returners (mean spend 1,831 EUR)   validation   469 returners (mean spend 2,144 EUR)
+
+Rule weight 50% for positive spend_365d / 4. Nonpositive forecast fallback on.
+
+Configured hyperparameters: {'alpha': 1.0}
+
+Cross-validation (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,688.583   1,839.492 150.909 1,839.492 1,210.187 0.628
+    2   478 1,727.053   2,123.085 396.032 2,123.085 1,188.295 0.459
+    3   469 1,782.026   2,031.404 249.378 2,031.404 1,112.346 0.603
+
+          mean     std
+rmse 1,997.993 144.719
+mae  1,170.276  51.349
+r2       0.563   0.091
+
+rmse: train-validation gap mean = +265.439
+
+No-model floor (the mean spend for everyone, same folds): rmse = 3,068.592
+
+Second floor: the rule spend_365d / 4 (no model) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2
+    1   435 1,878.074   2,099.666 221.592 2,099.666 1,357.657 0.516
+    2   478 1,923.941   2,167.669 243.728 2,167.669 1,219.929 0.436
+    3   469 1,949.887   2,199.097 249.210 2,199.097 1,259.294 0.534
+
+          mean    std
+rmse 2,155.477 50.825
+mae  1,278.960 70.939
+r2       0.495  0.052
+
+rmse: train-validation gap mean = +238.177
+
+Nested cross-validation (the tuning procedure, estimated honestly) (3 time-based folds, selection metric: rmse)
+
+ fold  rows     train  validation     gap      rmse       mae    r2  inner_best  model__alpha
+    1   435 1,688.223   1,839.590 151.367 1,839.590 1,210.789 0.628   1,958.699         0.010
+    2   478 1,741.118   2,085.802 344.684 2,085.802 1,180.167 0.478   1,838.555       128.387
+    3   469 1,790.472   2,020.870 230.398 2,020.870 1,107.585 0.607   1,974.862       133.268
+
+          mean     std
+rmse 1,982.087 127.605
+mae  1,166.180  53.004
+r2       0.571   0.081
+
+rmse: train-validation gap mean = +242.150
+
+Tuning on the whole development set (50 Optuna trials, metric: rmse, lower is better)
+Best hyperparameters: {'model__alpha': 182.57202797704343}
+Best mean CV score:   2,057.141  (used for selection)
+
+Top 5 trials:
+ trial  mean rmse  model__alpha     std
+    20  2,057.141       182.572 148.770
+    41  2,057.146       188.989 147.430
+    36  2,057.164       193.877 146.431
+    13  2,057.165       194.132 146.380
+    22  2,057.183       171.267 151.220
+
+Mean inner rmse for estimator selection = 1,924.039
+Mean outer rmse for the delivered forecast = 1,982.087
+Only the outer scores include any configured fallback and fixed rule weight.
+
+Chosen hyperparameters (final model):
+  alpha                182.6
+
+The model (rmse 1,982.087) beats the rule spend_365d / 4 (2,155.477) and beats the mean-spend baseline (3,068.592).
+
+Validation errors by real spend, all folds (bias = prediction - real; negative = under-predicts):
+                  rows     mae    rmse     bias
+real spend (EUR)
+(-0.001, 250.0]    257   772.9 1,172.2    766.1
+(250.0, 1000.0]    414   659.1 1,031.2    554.0
+(1000.0, 3000.0]   414   896.2 1,343.1     76.5
+(3000.0, inf]      297 2,584.9 3,636.2 -1,336.0
+
+Final model: ridge refit on all 3560 returners with a known spend.
+
+Scoreboard for rmse (lower is better), same data, spend recovery and history
+            run model  tuned  log_target  spend_log_cap feature_selection  rule_weight      rmse     std       mae    r2   untuned     floor      rule
+20261217_212515 ridge   True       False          False               off        0.500 1,982.087 127.605 1,166.180 0.571 1,997.993 3,068.592 2,155.477
+
+Explanation plots describe the estimator before any fallback or rule weighting.
+
+Global explanations of the final model
+Permutation importance: increase in RMSE (EUR) on the validation rows of each time-based fold (3 folds x 5 shuffles; groups shuffled together).
+mean |SHAP|: average change in the spend in EUR, on 300 unseen rows (test.csv) (one-hot levels summed into their variable; empty = not given to the model).
+                              importance      std  mean_abs_shap
+group: spend_history            753.2754 237.2699
+historical_pace                 224.5184  87.7741       330.3594
+spend_90d                       185.9551 165.5239       288.3955
+spend_365d                      135.3643  89.0437       399.4010
+annual_sin                      115.7949 142.1628       315.8635
+prior_total_spend                96.4430  24.0806       340.6376
+group: purchase_values           43.6059  70.7306
+prior_max_purchase_value         34.6595  56.0327       271.7458
+recent_excess                    32.7842  75.7257       168.8074
+Total Desc_ Linha                19.8664  15.7898       167.9782
+spend_180d                       14.3425  24.0109        48.9055
+annual_cos                        9.0962  66.7918        70.3279
+Total a Pagar                     8.2567   7.1737       120.9137
+payment_type                      5.9110  27.5459        75.5800
+purchase_count_90d                4.2929   5.8281        41.8792
+salesperson                       4.2178   4.1936        86.6087
+group: purchase_counts            2.6109  13.3037
+prior_mean_gap_days               2.2495   2.5250        21.5198
+prior_std_purchase_value          1.9916   3.6865        32.5021
+prior_mean_purchase_value         1.5192   4.1246        29.9932
+past_repeat_rate                  1.4980   2.4998        18.6540
+group: recency                    1.0774   2.1263
+commercial_zone                   1.0665   0.6363        22.1912
+prior_min_purchase_value          0.9825   1.3102         7.9909
+customer_tenure_days              0.4242  15.6795       127.9892
+prior_std_gap_days                0.3582   0.7862         9.5086
+purchase_count_30d                0.3379   4.4698        75.4161
+document_series                   0.0000   0.0000        55.1208
+spend_30d                         0.0000   0.0000
+warehouse                        -0.0438   0.6816         0.9250
+purchase_count_180d              -0.5620   1.5490        10.5519
+days_since_previous_purchase     -0.6870   0.7255        12.0315
+prior_purchase_count             -0.7393   4.6295       176.5574
+purchase_count_365d              -1.0180   6.3296         1.0096
+island_missing                   -1.0430   3.7802        31.1556
+gap_ratio                        -2.1732   0.3162        40.9233
+transport_method                 -4.8849  18.8397       120.1580
+tax_rate                         -7.9756  10.0140        36.5740
+Top 3 by permutation importance: historical_pace, spend_90d, spend_365d
+Top 3 by mean |SHAP|:            spend_365d, prior_total_spend, historical_pace
+Plots: results/regression/final/explain_20261217_212515 (rankings.png: both rankings side by side)
+
+Local explanations (spend in EUR; one-hot levels summed into their variable)
+
+Purchase 10006588: spend in EUR 5405.083
+  SHAP (base 1399.054 + contributions = spend in EUR):
+    spend_365d                       = 34,655.9     +1746.861
+    historical_pace                  = 5,421.21     +1026.947
+    Total Desc_ Linha                = 1,663        +949.830
+    spend_90d                        = 7,070.81     +919.782
+    annual_sin                       = 15,323.74    -816.149
+  LIME (local linear model 3150.454, fidelity R2 0.49):
+    spend_365d > 9962.05                          +1100.743
+    spend_90d > 2421.07                           +906.402
+    historical_pace > 2327.07                     +867.871
+    annual_sin > 1424.72                          -805.789
+    recent_excess > 114.65                        -595.323
+
+Purchase 10000035: spend in EUR 248.123
+  SHAP (base 1399.054 + contributions = spend in EUR):
+    prior_purchase_count             = 92           -287.119
+    spend_365d                       = 416.96       -280.422
+    transport_method                 = 33           -264.460
+    historical_pace                  = 330.26       -254.560
+    spend_90d                        = 58.45        -190.475
+  LIME (local linear model 508.077, fidelity R2 0.12):
+    spend_365d <= 1367.17                         -586.968
+    historical_pace <= 375.42                     -516.708
+    0.00 < spend_90d <= 705.09                    -350.109
+    prior_purchase_count > 39.00                  -311.286
+    customer_tenure_days > 1827.25                -264.381
+
+Plots: results/regression/final/explain_20261217_212515 (row_<ID>.png: SHAP and LIME side by side)

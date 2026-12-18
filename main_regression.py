@@ -197,7 +197,7 @@ def main(argv=None):
     # Keep a sample of the fitted model's raw inputs so the app can explain new purchases.
     background = X_all.sample(n=min(len(X_all), settings.get("background_rows", 200)), random_state=seed)
     output = config.get("output", {})
-    results_dir = output.get("regression_results_dir", "results/regression")
+    results_dir = output.get("regression_results_dir", "results/regression/local")
 
     row = {"run": run, "data": config["data"]["train_path"], "model": model_type, "tuned": tuning_enabled,
            "spend_recovery": "training_window", "gap_rows_as_history": cv_config.get("gap_rows_as_history", True),
@@ -214,7 +214,8 @@ def main(argv=None):
            "untuned": untuned, "floor": floor, "rule": rule, "zero_fallback": spend_rule["zero_fallback"],
            "rule_weight": weight,
            **{f"fold_{i}": value for i, value in enumerate(final_scores["validation"], start=1)}}
-    runs = save_scores(output.get("regression_scoreboard", "results/runs_regression.csv"), row)
+    runs = save_scores(output.get("regression_scoreboard", "results/regression/local/runs_regression.csv"), row,
+                       reference=output.get("regression_reference_scoreboard"))
     board = regression_scoreboard(runs, row, metrics).to_string(index=False, float_format=lambda v: f"{v:,.3f}")
     heading = f"Scoreboard for {metric_label}, same data, spend recovery and history"
     print(f"\n{heading}\n{board}")

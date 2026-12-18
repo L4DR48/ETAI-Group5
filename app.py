@@ -1122,7 +1122,7 @@ def about_page():
         st.caption(f"Run {info['run']} · {model_name()} · tuned: {'yes' if info['tuned'] else 'no'} · "
                    f"F1 per period, oldest first: {', '.join(f'{v:.3f}' for v in folds)}")
     else:
-        st.info("The validation scores of this model's run are not in results/runs.csv.", icon=":material/info:")
+        st.info("Validation scores are unavailable in the saved model metadata.", icon=":material/info:")
     if regression and regression.get("metrics"):
         spend_scores(regression)
 

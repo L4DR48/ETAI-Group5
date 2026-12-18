@@ -1,4 +1,4 @@
-"""Saving each run to disk: the full report as results/run_<run>.txt and one row in the scoreboard CSV."""
+"""Saving each run to disk: one report and one local scoreboard entry per run."""
 import os
 import pandas as pd
 
@@ -6,12 +6,18 @@ from src.evaluate_regression import higher_is_better
 from src.model import model_label, model_params_text
 
 
-def save_scores(path: str, row: dict) -> pd.DataFrame:
-    """Appends one run to the CSV at `path` (created if needed) and returns all runs."""
+def save_scores(path: str, row: dict, *, reference=None) -> pd.DataFrame:
+    """Append to the local CSV and include reviewed runs in the displayed scoreboard."""
+    if reference and (os.path.realpath(reference) == os.path.realpath(path)
+                      or (os.path.isfile(reference) and os.path.isfile(path) and os.path.samefile(reference, path))):
+        raise ValueError("Choose different paths for the local and reviewed scoreboards.")
     runs = pd.read_csv(path, dtype={"run": str}) if os.path.exists(path) else pd.DataFrame()
     runs = pd.concat([runs, pd.DataFrame([row])], ignore_index=True)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     runs.to_csv(path, index=False)
+    if reference and os.path.isfile(reference):
+        reviewed = pd.read_csv(reference, dtype={"run": str})
+        return pd.concat([reviewed, runs], ignore_index=True).drop_duplicates("run", keep="first")
     return runs
 
 

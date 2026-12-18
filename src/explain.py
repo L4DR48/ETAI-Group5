@@ -1,7 +1,7 @@
 """Explaining the model (class 14): permutation importance, SHAP and LIME.
 
 main.py / main_regression.py call explain_global and explain_rows after the final refit (plots in
-results/explain_<run>/); the app calls shap_contributions and lime_rules for one purchase.
+results/<task>/local/explain_<run>/); the app calls shap_contributions and lime_rules for one purchase.
 `background` (cleaned training rows saved in bundle["background"]) is "the average purchase".
 
 Differences from the class notebook: permutation importance runs on our time-based folds and

@@ -17,7 +17,7 @@ from src.data import mark_prior_maximum_missing, mark_rolling_spend_missing, pas
 from src.evaluate_regression import evaluate_folds, fallback_settings, to_euros
 from src.model import MultiSelectorVote
 from src.preprocessing import NEEDS_PAST_PURCHASES, NumericPipeline, build_preprocessor, load_config
-from src.results import regression_scoreboard, regression_verdict, save_regression_run
+from src.results import regression_scoreboard, regression_verdict, save_regression_run, save_scores
 from src.validation import Fold, regression_folds, regression_selector_fit_params, spend_targets, time_folds
 
 
@@ -268,6 +268,22 @@ class HistoryTests(unittest.TestCase):
             self.assertLess(dates.iloc[train].max() + pd.Timedelta(days=90), start)
             self.assertTrue(dates.iloc[history].lt(start).all())
             self.assertEqual((dates.iloc[val] == start).sum(), 3)
+
+
+class ScoreboardTests(unittest.TestCase):
+    def test_local_runs_keep_reviewed_scores_unchanged(self):
+        with TemporaryDirectory() as folder:
+            shared = Path(folder) / "runs_classification.csv"
+            local = Path(folder) / "local" / "runs_classification.csv"
+            shared.write_text("run,mean\nreference,0.8\n", encoding="utf-8")
+            original = shared.read_bytes()
+            for run in ("experiment1", "experiment2"):
+                board = save_scores(local, {"run": run, "mean": 0.7}, reference=shared)
+            self.assertEqual(list(board.run), ["reference", "experiment1", "experiment2"])
+            self.assertEqual(list(pd.read_csv(local).run), ["experiment1", "experiment2"])
+            with self.assertRaises(ValueError):
+                save_scores(shared, {"run": "oops"}, reference=shared)
+            self.assertEqual(shared.read_bytes(), original)
 
 
 class RegressionReportingTests(unittest.TestCase):

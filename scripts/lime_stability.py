@@ -7,7 +7,7 @@ stay the same. If the top 3 change from seed to seed, one LIME explanation is no
 
 It only reads: config.yaml, models/model.joblib (the model main.py saved last), train.csv,
 test.csv and clientes.csv. Nothing is fitted or changed. The report is printed and saved to
-results/lime_stability_<run>.txt.
+results/classification/local/lime_stability_<run>.txt.
 
 Purchases explained: the test.csv IDs in explain.ids in config.yaml; with none, the same two main.py
 picks (one high and one low probability), so the result matches the README examples.
@@ -122,7 +122,7 @@ def main():
             report += "\n" + describe(row_id, probability, row_runs, num_features)
     print(report)
 
-    results_dir = config.get("output", {}).get("results_dir", "results")
+    results_dir = config.get("output", {}).get("results_dir", "results/classification/local")
     os.makedirs(results_dir, exist_ok=True)
     path = os.path.join(results_dir, f"lime_stability_{bundle.get('run', 'model')}.txt")
     with open(path, "w", encoding="utf-8") as f:
