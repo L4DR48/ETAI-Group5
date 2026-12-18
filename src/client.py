@@ -269,7 +269,7 @@ def predict_one(purchase, artifacts, edits=None):
     edits = {col: value for col, value in (edits or {}).items() if col in EDITABLE_HISTORY}
     values = history_values(row, artifacts, edits)
     if edits:
-        problems = check_history(values)
+        problems = check_history(values, recorded=row)
         if problems:
             raise ValueError("The history doesn't fit together: " + "; ".join(problems))
     result = _predict_rows(new, artifacts, edits).iloc[0]
@@ -326,8 +326,8 @@ def apply_history_edits(cleaned, edits):
     return out
 
 
-def check_history(values):
-    """Check edits against every nested window, including its first day."""
+def check_history(values, recorded=None):
+    """Check nested windows and preserve purchases already recorded before this date."""
     problems = []
     days = values.get("days_since_previous_purchase")
     if days is not None and (not math.isfinite(days) or days < 1 or days != int(days)):
@@ -337,17 +337,35 @@ def check_history(values):
     if rate is None or not 0 <= rate <= 1:
         problems.append("the past repeat rate must be between 0 and 1")
 
+    recorded = {} if recorded is None else recorded
+    last = recorded.get("days_since_previous_purchase")
+    # Raw files may have negative day counts that cleaning has already repaired.
+    if pd.notna(last) and last > 0 and days is not None and days > last:
+        problems.append(f"the last recorded purchase was only {last:g} days ago")
+
     previous_count, previous_spend = 0, 0
+    previous_added = 0
     for window in (*WINDOWS, None):
         period = f"the last {window} days" if window else "the full history"
-        count = values.get(f"purchase_count_{window}d" if window else "prior_purchase_count")
+        count_key = f"purchase_count_{window}d" if window else "prior_purchase_count"
+        count = values.get(count_key)
         spend = values.get(f"spend_{window}d" if window else "prior_total_spend")
         if count is None or not math.isfinite(count) or count < 0 or count != int(count):
             problems.append(f"purchases in {period} must be a non-negative whole number")
             continue
+        # A purchase added to a shorter window must also increase every longer
+        # window, including the lifetime total, without erasing older purchases.
+        known = recorded.get(count_key)
         if count < previous_count:
             problems.append(f"purchases in {period} cannot be fewer than in a shorter window")
+        elif pd.notna(known) and count < known + previous_added:
+            problems.append(f"purchases in {period} must include the {known:g} recorded purchases "
+                            "and any additions in shorter windows")
+        previous_added = max(0, count - known) if pd.notna(known) else 0
         if window is None:
+            if count == 0 and any(pd.notna(values.get(col)) for col in
+                                  ("prior_min_purchase_value", "prior_max_purchase_value", "prior_mean_gap_days")):
+                problems.append("a first purchase cannot have earlier purchase amounts or gaps")
             if (count > 0) != (days is not None):
                 problems.append("enter days since the last purchase only for customers with earlier purchases")
         elif days is not None and (days <= window) != (count > 0):
@@ -416,6 +434,17 @@ def campaign_list(selected):
     """One contact per row, with the purchase used to score that customer."""
     fields = ["ID", "customer_id", "purchase_date", "probability", "percentile"]
     return selected[[col for col in fields if col in selected]]
+
+
+def parse_customer_ids(values):
+    """Keep unknown integer IDs valid and avoid rounding large IDs through floats."""
+    text = values.astype("string").str.strip()
+    if not text.str.fullmatch(r"[+-]?[0-9]+(?:[.]0+)?", na=False).all():
+        raise ValueError("Every customer_id must be a whole number, for example 258332.")
+    try:
+        return text.str.replace(r"[.]0+$", "", regex=True).astype("int64")
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("A customer_id is outside the supported integer range.") from exc
 
 
 def predict_batch(df, artifacts, one_by_one=False):

@@ -24,7 +24,7 @@ from src.client import (ACTIONS, AT_RISK, EDITABLE_HISTORY, HISTORY_COLUMNS, KEY
                         NOT_IN_CUSTOMERS, NOT_RECORDED, add_profiles, at_risk_customers,
                         calibration_table, campaign, campaign_list, category_levels, category_name, check_history,
                         compare_to_train, customer_profiles, customer_purchases, explain_purchase, group_outcomes,
-                        history_values, load_artifacts, place_code, predict_batch, predict_one, purchase_outcomes,
+                        history_values, load_artifacts, parse_customer_ids, place_code, predict_batch, predict_one, purchase_outcomes,
                         purchase_summary, relative_position)
 from src.data import CATEGORICALS, PROFILE_FEATURES
 
@@ -343,7 +343,7 @@ def history_card(purchase):
     with st.container(border=True):
         card_header("Customer history (editable)", "history", "Help",
                     "Filled in from the customer's past purchases, which end on **15 Feb 2025**. "
-                    "If you know about newer ones, correct the numbers before you predict.\n\n"
+                    "Include newer purchases in every applicable window and in the lifetime total. Keep recorded purchases.\n\n"
                     "The total spend and the average purchase follow your changes. The usual time between "
                     "purchases and the smallest, largest and spread of past amounts stay as recorded.")
         columns = st.columns(2)
@@ -399,7 +399,9 @@ def new_purchase_page():
         state["prediction_inputs"] = inputs
 
     with right:
-        problems = check_history(history_values(purchase, artifacts, edits)) if submitted and edits else []
+        problems = []
+        if submitted and edits:
+            problems = check_history(history_values(purchase, artifacts, edits), recorded=state["history_base"])
         if problems:
             state["result"] = None
             st.warning("\n".join(f"- {p[0].upper()}{p[1:]}" for p in problems), icon=":material/edit_note:",
@@ -659,7 +661,7 @@ def segment_map(result, purchases, predictions, source):
 def read_upload(upload):
     """The uploaded purchases, or None after showing what is wrong with the file."""
     try:
-        new = pd.read_csv(upload)
+        new = pd.read_csv(upload, dtype={"customer_id": "string"})
     except ValueError:                                                   # empty, not a CSV, or another encoding
         st.error("This file can't be read as a CSV.", icon=":material/error:")
         return None
@@ -673,6 +675,11 @@ def read_upload(upload):
         problem = "Every purchase needs a unique ID and a customer ID."
     elif pd.to_datetime(new["purchase_date"], errors="coerce").isna().any():
         problem = "Every purchase needs a valid date, for example 2025-08-31."
+    else:
+        try:
+            new["customer_id"] = parse_customer_ids(new["customer_id"])
+        except ValueError as exc:
+            problem = str(exc)
     if problem:
         st.error(problem, icon=":material/error:")
         return None
@@ -707,7 +714,7 @@ def batch_page():
                 return
         if not state.get("batch"):
             st.markdown("One row per purchase, with the same columns as `test.csv`. "
-                        "**ID**, **customer_id** and **purchase_date** are required. For example:")
+                        "**ID**, a numeric **customer_id** and **purchase_date** are required. For example:")
             example = ["ID", "customer_id", "purchase_date", "Total a Pagar", "payment_type", "transport_method"]
             st.dataframe(test_purchases()[example].head(3), hide_index=True, column_config={
                 col: st.column_config.NumberColumn(format="%d") for col in ("ID", "customer_id")})

@@ -2,14 +2,15 @@
 Spend predictions for the returners of a chosen classification submission (no retraining):
 
     python predict_regression.py                                      the submission in config.yaml
-    python predict_regression.py submissions/ATI_Group_05_Version13.csv
+    python predict_regression.py submissions/ATI_Group_05_Version13.csv  # writes Version13 spend separately
     python predict_regression.py my_submission.csv --output spend.csv
     python predict_regression.py forecast.csv --input orders.csv      writes forecast_regression.csv
 
 Which rows get a spend comes from the submission file (repeat_purchase_90d = 1), so the two files always
 agree, whichever classifier produced it. The spend comes from the model saved by main_regression.py, with
 the same code as the client interface. Writes ID, repeat_purchase_90d, spend_next_90d. Run it after
-predict.py. With --input, the output goes next to the submission, not to the configured path.
+predict.py. An alternative submission or --input defaults to
+<submission>_regression.csv next to the classification file. The official spend file is reserved.
 """
 import argparse
 from pathlib import Path
@@ -35,11 +36,12 @@ def spend_paths(config, submission_path=None, input_path=None, output_path=None,
     client = config.get("client") or {}
     protected += [Path(p) for p in (client.get("regression_model_path"),
                                     client.get("oof_path", "models/oof_predictions.csv")) if p]
+    separate = input_path is not None or not _same_path(chosen, official)
     if output_path:
         spend = Path(output_path)
     else:
-        spend = chosen.with_name(f"{chosen.stem}_regression.csv") if input_path else official_spend
-    if input_path:
+        spend = chosen.with_name(f"{chosen.stem}_regression.csv") if separate else official_spend
+    if separate:
         protected.append(official_spend)
     protect(config, spend)
     if spend.is_dir() or any(_same_path(spend, p) for p in protected):
@@ -52,7 +54,7 @@ def main(argv=None):
     parser.add_argument("submission", nargs="?", help="CSV with ID, repeat_purchase_90d (default: output.submission_path)")
     parser.add_argument("--input", help="The purchases the submission was made for (default: data.test_path)")
     parser.add_argument("--output", help="Spend CSV (default: output.regression_predictions_path, "
-                                         "or <submission>_regression.csv with --input)")
+                                         "or <submission>_regression.csv for another submission or --input)")
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--local", action="store_true", help="Use the local experiment and a separate output.")
     args = parser.parse_args(argv)

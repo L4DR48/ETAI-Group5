@@ -19,6 +19,7 @@ import pandas as pd
 from sklearn.base import clone, is_classifier
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import get_scorer
+from sklearn.utils import check_random_state
 
 MISSING = "(missing)"                                   # LIME's code for a missing category
 
@@ -155,25 +156,22 @@ def grouped_explanation(explanation, X: pd.DataFrame, features):
 
 # --- LIME --------------------------------------------------------------------------------------
 
-def _lime_setup(pipeline, background: pd.DataFrame, columns: list, random_state=None, purchase=None):
-    """LIME needs numbers: categories become codes (a missing category is its own code) and
-    numeric gaps are filled with the median, since LIME can't sample gaps. Returns the
-    explainer, encode(X) -> array, and predict(array) -> model output, which turns the codes
-    back into categories and calls the whole pipeline."""
+def _lime_setup(pipeline, background: pd.DataFrame, purchase: pd.Series, random_state=None):
+    """Encode the purchase for LIME and recover its original inputs before prediction."""
     from lime.lime_tabular import LimeTabularExplainer
 
+    columns = list(purchase.index)
     categorical = categorical_columns(pipeline, background)
-    # LIME needs finite values. For a spend explanation, preserve missing numeric
-    # inputs as a separate category so the pipeline can apply its own imputation.
-    missing_numeric = [] if purchase is None else [
-        col for col in columns if col not in categorical and pd.isna(purchase[col])]
+    # LIME requires finite numbers. Give missing inputs a code so the pipeline
+    # sees the gap and can distinguish a first purchase from a typical purchase.
+    missing_numeric = [col for col in columns if col not in categorical and pd.isna(purchase[col])]
     categorical = categorical + missing_numeric
     categories = {col: sorted(background[col].dropna().astype(str).unique()) + [MISSING] for col in categorical}
-    if purchase is not None:
-        # Keep unseen levels when explaining the purchase. Only training levels are sampled.
-        for col in categorical:
-            if pd.notna(purchase[col]) and str(purchase[col]) not in categories[col]:
-                categories[col].append(str(purchase[col]))
+    # Keep levels unique to the purchase, without sampling them as training data.
+    for col in categorical:
+        if pd.notna(purchase[col]) and str(purchase[col]) not in categories[col]:
+            categories[col].append(str(purchase[col]))
+    # Only the background can have gaps in the remaining numeric columns.
     medians = background[columns].drop(columns=categorical).apply(pd.to_numeric, errors="coerce").median().fillna(0)
 
     def encode(X):
@@ -216,18 +214,15 @@ def lime_explanations(pipeline, background: pd.DataFrame, X_rows: pd.DataFrame, 
     """One LIME explanation per row of X_rows (model inputs), in the original columns: LIME
     samples purchases around the row (spread taken from `background`), asks the whole pipeline
     for their output and fits a small weighted linear model with `num_features` features."""
-    columns = list(X_rows.columns)
-    if not is_classifier(pipeline):
-        explanations = []
-        for i in range(len(X_rows)):
-            purchase = X_rows.iloc[[i]]
-            explainer, encode, predict = _lime_setup(pipeline, background, columns, random_state, purchase.iloc[0])
-            explanations.append(explainer.explain_instance(encode(purchase)[0], predict, num_features=num_features,
-                                                           num_samples=num_samples))
-        return explanations
-    explainer, encode, predict = _lime_setup(pipeline, background, columns, random_state)
-    return [explainer.explain_instance(row, predict, num_features=num_features, num_samples=num_samples)
-            for row in encode(X_rows)]
+    # Keep the classifier's random draws in sequence across the report examples.
+    seed = check_random_state(random_state) if is_classifier(pipeline) else random_state
+    explanations = []
+    for i in range(len(X_rows)):
+        purchase = X_rows.iloc[[i]]
+        explainer, encode, predict = _lime_setup(pipeline, background, purchase.iloc[0], seed)
+        explanations.append(explainer.explain_instance(encode(purchase)[0], predict, num_features=num_features,
+                                                       num_samples=num_samples))
+    return explanations
 
 
 def lime_rules(pipeline, X: pd.DataFrame, background: pd.DataFrame, num_features: int = 5,

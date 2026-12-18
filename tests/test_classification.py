@@ -12,7 +12,8 @@ import yaml
 from predict import main as predict_main, prediction_paths
 from predict_regression import main as spend_main, spend_paths
 
-from src.client import calibration_table, campaign, campaign_list, check_history, load_oof, relative_position
+from src.client import (calibration_table, campaign, campaign_list, check_history, load_oof,
+                        parse_customer_ids, relative_position)
 from src.data import LABEL, SPENDING_FEATURES, add_candidate_features
 from src.evaluate_classification import evaluate_folds
 from src.validation import Fold
@@ -111,6 +112,48 @@ class ClassificationTests(unittest.TestCase):
 
 
 class ClientTests(unittest.TestCase):
+    def test_lime_preserves_the_classified_purchase(self):
+        from sklearn.base import BaseEstimator, ClassifierMixin
+        from src.explain import lime_explanations
+
+        class Classifier(ClassifierMixin, BaseEstimator):
+            def predict_proba(self, X):
+                # Each condition changes the probability, even before LIME fits its approximation.
+                unseen = X["region"].eq("new").fillna(False).to_numpy(dtype=float)
+                p = 0.1 + 0.4 * X["gap"].isna().to_numpy() + 0.3 * unseen
+                return np.column_stack([1 - p, p]).astype(float)
+
+        model = Classifier()
+        background = pd.DataFrame({"gap": [5., 10., 20., np.nan] * 8, "region": ["a", "b"] * 16})
+        purchases = pd.DataFrame({"gap": [np.nan, 10., np.nan], "region": ["new", "a", None]})
+        explanations = lime_explanations(model, background, purchases, num_features=2, num_samples=100,
+                                         random_state=42)
+        np.testing.assert_allclose([e.predict_proba for e in explanations], model.predict_proba(purchases))
+
+    def test_upload_customer_ids_are_whole_numbers(self):
+        values = pd.Series([" 007 ", "99999999", "123.0", "9007199254740993"])
+        expected = pd.Series([7, 99999999, 123, 9007199254740993], dtype="int64")
+        pd.testing.assert_series_equal(parse_customer_ids(values), expected)
+        for bad in ["NEW", "", None, "1.5", "inf", "9223372036854775808"]:
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "customer_id"):
+                parse_customer_ids(pd.Series(["7", bad]))
+
+    def test_history_edits_keep_recorded_purchases(self):
+        recorded = {"prior_purchase_count": 2, "prior_total_spend": 100,
+                    "days_since_previous_purchase": 500, "past_repeat_rate": 0.8}
+        for days in (30, 90, 180, 365):
+            recorded[f"purchase_count_{days}d"] = recorded[f"spend_{days}d"] = 0
+        erased = dict(recorded, prior_purchase_count=0, prior_total_spend=0, days_since_previous_purchase=None)
+        self.assertTrue(check_history(erased, recorded))
+        self.assertEqual(check_history(erased, erased), [])
+        self.assertTrue(check_history(dict(erased, prior_max_purchase_value=90)))
+        self.assertEqual(check_history(recorded, dict(recorded, days_since_previous_purchase=-4)), [])
+        self.assertTrue(check_history(dict(recorded, days_since_previous_purchase=600), recorded))
+        recent = dict(recorded, days_since_previous_purchase=300, purchase_count_365d=1,
+                      spend_365d=50, prior_total_spend=150)
+        self.assertTrue(check_history(recent, recorded))
+        self.assertEqual(check_history(dict(recent, prior_purchase_count=3), recorded), [])
+
     def test_only_matching_validation_scores_are_loaded(self):
         rows = pd.DataFrame({"model_run": ["a", "a"], "fold": [1, 2], "ID": [1, 2],
                              "label": [1, 0], "probability": [0.7, 0.2]})
@@ -185,6 +228,14 @@ class PredictionPathTests(unittest.TestCase):
         self.assertEqual(spend_paths(self.config, out, self.orders), (out, self.orders, self.root / "forecast_regression.csv"))
         other = self.root / "spend.csv"
         self.assertEqual(spend_paths(self.config, out, self.orders, other), (out, self.orders, other))
+
+    def test_other_submission_with_default_test_data_cannot_replace_official_spend(self):
+        other = self.root / "version13.csv"
+        self.assertEqual(spend_paths(self.config, other),
+                         (other, self.source, self.root / "version13_regression.csv"))
+        self.assertEqual(spend_paths(self.config, self.submission), spend_paths(self.config))
+        with self.assertRaises(ValueError):
+            spend_paths(self.config, other, output_path=self.spend)
 
     def test_output_collisions_are_rejected(self):
         out = self.root / "out.csv"
