@@ -1,4 +1,4 @@
-"""Temporal safeguards for the repurchase classifier. Run with unittest discover."""
+"""Tests for repurchase features, temporal validation and prediction paths."""
 import unittest
 from io import StringIO
 from pathlib import Path
@@ -18,7 +18,7 @@ from src.evaluate_classification import evaluate_folds
 from src.validation import Fold
 
 
-class Version13Tests(unittest.TestCase):
+class ClassificationTests(unittest.TestCase):
     def test_only_regression_requests_the_four_new_spending_features(self):
         from main import load_config, model_features
 
