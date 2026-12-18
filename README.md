@@ -7,7 +7,7 @@ For each purchase, the **V44 Random Forest** predicts whether the customer will 
 | V44 Random Forest | `20261218_151340` | F1 **0.77085 ± 0.02430** · ROC AUC 0.81898 | [Kaggle submission](submissions/ATI_Group_05_Version44.csv) · 683 positives out of 986 purchases (69.27%) |
 | Ridge with the annual spending rule | `20261217_212515` | RMSE **€1,982.09 ± €127.61** · MAE €1,166.18 · R² 0.57106 | [Spend predictions](submissions/regression_predictions.csv) · 683 rows |
 
-Scores are means across three chronological validation periods. The ± values show the sample standard deviation across periods. The [official metadata](models/best/metadata.json) records both runs, including their fold scores, inputs, settings and library versions.
+Scores are means across three chronological validation periods. The ± values show the sample standard deviation across periods. The [official metadata](models/best/metadata.json) records both runs, including their fold scores, inputs, settings and library versions. It also holds the per-period Ridge scores.
 
 [Setup](#environment-setup) · [Run predictions](#using-the-shared-models) · [Train locally](#training-and-reviewing-a-candidate) · [Validation](#repurchase-classifier) · [Spend model](#predicting-spend-over-the-next-90-days) · [App](#client-interface) · [Tests](#tests-and-consistency-checks)
 
@@ -75,10 +75,10 @@ Load only trusted model files. If the official files are missing, mixed across r
 | [predict.py](predict.py) and [predict_regression.py](predict_regression.py) | Generate the two CSV files from saved models |
 | [app.py](app.py) | Streamlit interface for individual purchases, batches and customer analysis |
 | [models/best/](models/best/) | Official models, run metadata and matching out-of-fold probabilities |
-| [results/](results/) | Run logs, final reports and explanation plots for both tasks. |
+| [results/](results/) | Run logs, final reports and explanation plots for both tasks |
 | [scripts/](scripts/) | Optional helpers for validation probabilities and LIME stability |
 | [tests/](tests/) | Unit tests and separate consistency checks |
-| [docs/](docs/) | App screenshots and historical V13 figures |
+| [docs/](docs/) | App screenshots and historical V13 explanation figures |
 
 ### Notebooks
 
@@ -264,7 +264,7 @@ Ridge trains on the **3,560 purchases** followed by a return with a known or ver
 
 We select models by RMSE in euros and also report MAE and R². Each of the three outer periods uses only returners with verified spend. For Ridge, Optuna runs 50 trials on three earlier splits within each outer training window.
 
-Both models exclude the 90-day gap from validation history. Missing spend amounts
+Ridge and the classifier both exclude the 90-day gap from validation history. Missing spend amounts
 are verified separately within each training window. An invoice or label that
 arrives later cannot confirm a training amount. Inner validation uses the labels
 available to its outer training window. The final model can use all verified
@@ -318,7 +318,7 @@ Each alternative changes one aspect of the original setup. The table shows mean 
 
 Adding `spend_pace_ratio` lowered the original Ridge RMSE by about €4 and increased XGBoost RMSE by about €90. The final model excludes it. Vote selection increased RMSE for all three models in this comparison.
 
-With `regression.feature_selection.method` set to `multi_vote`
+The experiments above used `vote`. With `regression.feature_selection.method` set to `multi_vote`
 and selection enabled, RFE builds its chronological splits after filtering to
 known spend and rechecks label availability at each split. It rebuilds history
 and fits preprocessing on the training rows of each split. Different time periods
@@ -436,7 +436,7 @@ rebuilds only a local fixed-model CSV.
 
 ## Explaining the V44 classifier
 
-These figures come from the official Random Forest run `20261218_151340`. With `explain.enabled` set to `true`, `python main.py` writes new figures to `results/classification/local/explain_<run>/`. The [final figures](results/classification/final/explain_20261218_151340/) are saved alongside the V44 report. The older figures directly under `docs/explain/` describe V13.
+These figures come from the official Random Forest run `20261218_151340`. With `explain.enabled` set to `true`, `python main.py` writes new figures to `results/classification/local/explain_<run>/`. The [final figures](results/classification/final/explain_20261218_151340/) are saved alongside the V44 report. The older figures under `docs/explain/` describe V13.
 
 ### What drives the model overall
 
@@ -466,7 +466,7 @@ The joint feature comparison in notebook 04 §8.2 found a **0.00604** mean F1 ga
 
 Higher annual purchase counts, higher annual spending and shorter usual gaps generally push the score upward. The seasonal inputs capture different patterns. [Notebook 03](notebooks/03_eda.ipynb) explores monthly repeat rates. `peak_distance` measures proximity to one of three reference peaks. `alignment` measures how closely a purchase matches the timing of the customer's earlier purchases within that cycle. A customer who buys at roughly four-month intervals may have high alignment but still return outside the 90-day window.
 
-### Two test purchases
+### Two classifier test purchases
 
 Both examples use the **0.44** deployment threshold. SHAP contributions are in probability units. **LIME** fits a small linear model around a purchase. Its local R² measures agreement with the forest around that example, independently of Ridge’s spending R².
 
@@ -480,13 +480,13 @@ Both examples use the **0.44** deployment threshold. SHAP contributions are in p
 
 The app uses the training sample saved with the model for individual explanations. After training a local classifier, run `python scripts/lime_stability.py` to check how often the same features appear across random seeds.
 
-### What this means for the commercial team
+### What the classifier means for the commercial team
 
 Use the score to identify purchases worth reviewing. For example, a long usual gap may suggest testing a reminder before the next expected purchase. A low score alone cannot tell us whether a discount or reminder will bring the customer back. A controlled campaign with an untreated comparison group could measure that effect.
 
 ## Explaining the Ridge spend model
 
-These figures explain the official Ridge (run `20261217_212515`). We rebuilt it with `python main_regression.py` and `regression.explain.enabled: true` (run `20261218_203837`). The rebuild selected the same penalty (`alpha = 182.57`) and gives the same spend for all 683 predicted returners (largest difference €0.00), so it explains the submitted spend file. The copies shown below are in [docs/explain/ridge/](docs/explain/ridge/).
+These figures explain the official Ridge (run `20261217_212515`). We rebuilt it with `python main_regression.py` and `regression.explain.enabled: true` (run `20261218_203837`). The rebuild selected the same penalty (`alpha = 182.57`) and gives the same spend for all 683 predicted returners (largest difference €0.00), so it explains the submitted spend file. The [final figures](results/regression/final/explain_20261217_212515/) are saved alongside the Ridge report.
 
 **What is explained.** SHAP and LIME explain the Ridge estimate, before the nonpositive fallback and the 50/50 annual rule. The rule half needs no explanation: when annual spend is positive, the delivered amount is the average of the Ridge estimate and `spend_365d / 4`. Because Ridge is linear, SHAP (LinearExplainer) is exact here: each contribution is the coefficient times the distance from the average training returner, and the contributions add up to the estimate. The reference, the average Ridge estimate over the training returners, is **€1,399.05**.
 
@@ -494,7 +494,7 @@ These figures explain the official Ridge (run `20261217_212515`). We rebuilt it 
 
 **Permutation importance** measures the increase in validation RMSE, in euros, when a feature is shuffled. Each period uses a model fitted on its earlier returners, with five shuffles per feature. **SHAP** averages absolute contributions over 300 test purchases.
 
-![Ridge permutation importance on validation periods and mean absolute SHAP on 300 test purchases](docs/explain/ridge/rankings.png)
+![Ridge permutation importance on validation periods and mean absolute SHAP on 300 test purchases](results/regression/final/explain_20261217_212515/rankings.png)
 
 | Rank | Largest validation RMSE increase | Mean increase ± SD | Largest mean absolute SHAP | EUR |
 |---|---|---:|---|---:|
@@ -506,7 +506,7 @@ These figures explain the official Ridge (run `20261217_212515`). We rebuilt it 
 
 **Of the four spending features, only `historical_pace` helps consistently.** `annual_sin` (€115.8 ± 142.2), `recent_excess` (€32.8 ± 75.7) and `annual_cos` (€9.1 ± 66.8) have standard deviations larger than their means: they lower the error in some periods and raise it in others. Together the four features lowered mean RMSE by €78 (see [Adding four spending features](#adding-four-spending-features)), but most of that gain is not reliable feature by feature.
 
-![Ridge SHAP contributions for individual test purchases, coloured by feature value](docs/explain/ridge/shap_beeswarm.png)
+![Ridge SHAP contributions for individual test purchases, coloured by feature value](results/regression/final/explain_20261217_212515/shap_beeswarm.png)
 
 **Directions.**
 
@@ -515,19 +515,19 @@ These figures explain the official Ridge (run `20261217_212515`). We rebuilt it 
 - **Recent bursts fade.** A high `recent_excess` (spending more lately than the customer's usual basket implies) lowers the estimate: a strong quarter tends to be followed by a quieter one.
 - **Holding past spend fixed**, more past purchases, a longer tenure and a larger current invoice (`Total a Pagar`) lower the estimate, while larger line discounts raise it. These inputs are strongly correlated with the spending columns, so each sign describes the effect with the others held fixed. Read them together, not one at a time.
 
-### Two test purchases
+### Two Ridge test purchases
 
 Both purchases are predicted returners in the V44 file. The delivered amount averages the Ridge estimate with `spend_365d / 4`.
 
-![Ridge explanation for purchase 10006588, a high spend estimate](docs/explain/ridge/row_10006588.png)
+![Ridge explanation for purchase 10006588, a high spend estimate](results/regression/final/explain_20261217_212515/row_10006588.png)
 
 **Purchase 10006588 · Ridge €5,405 · delivered €7,034.53.** The customer spent €34,656 in the previous year (+€1,747), has a historical pace of €5,421 per 90 days (+€1,027), received €1,663 of line discounts on this purchase (+€950) and spent €7,071 in the last 90 days (+€920). The purchase was made on 6 June, in the half of the year after which spending slows, so the seasonal term lowers the estimate (−€816). LIME picks the same spending inputs in the same directions (R² 0.49), but its local estimate (€3,150) is far from Ridge's, so its weights are approximate. The delivered amount is the average of €5,405.08 and €8,663.98 (a quarter of annual spend).
 
-![Ridge explanation for purchase 10000035, a low spend estimate](docs/explain/ridge/row_10000035.png)
+![Ridge explanation for purchase 10000035, a low spend estimate](results/regression/final/explain_20261217_212515/row_10000035.png)
 
 **Purchase 10000035 · Ridge €248 · delivered €176.18.** The customer has 92 earlier purchases (−€287) but spent only €417 in the last year (−€280) and €58 in the last 90 days (−€190), with a historical pace of €330 per 90 days (−€255). Transport method 33 lowers it further (−€264). LIME's R² is 0.12, too low to use, so we rely on SHAP. The delivered amount is the average of €248.12 and €104.24.
 
-### What this means for the commercial team
+### What Ridge means for the commercial team
 
 - **The forecast follows the customer's spending rate.** Large recent and long-run spenders are the accounts to prioritise for retention and account management. The customer's location does not enter the spend model.
 - **Plan for the season.** For the same annual spend, the 90 days after a January–June purchase are usually quieter, and the 90 days after an August–October purchase busier.
