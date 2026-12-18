@@ -88,7 +88,7 @@ To reproduce the analysis, run the notebooks in order with the project environme
 2. [Customer data cleaning](notebooks/02_customer_data_cleaning.ipynb) validates customer IDs, geographic codes and lookup coverage.
 3. [Exploratory analysis](notebooks/03_eda.ipynb) examines the targets, seasonal patterns and differences between train and test.
 4. [Feature engineering](notebooks/04_feature_engineering.ipynb) compares the classifier inputs in §§8.1–8.2 and separates the Ridge feature and annual-rule effects in §10.
-5. [Preprocessing](notebooks/05_preprocessing.ipynb) compares preprocessing options with XGBoost, then tests them on V44 in §7. The supplementary check holds the saved threshold fixed.
+5. [Preprocessing](notebooks/05_preprocessing.ipynb) compares preprocessing options with XGBoost, then tests them on V44 in §7.
 
 ## Tests and consistency checks
 
@@ -237,7 +237,7 @@ For each period, the training window ends more than 90 days before validation. W
 | Dec 2023 – Feb 2025 | 5,359 | 869 | 0.39 | 0.79371 | 0.81080 |
 | **Mean** | | | | **0.77085** | **0.81898** |
 
-**Why the notebook shows two F1 scores.** The official validation F1 is **0.77085**. For deployment, we pooled the 2,588 out-of-fold predictions to select **0.44**, then refitted V44 on all 6,469 cleaned training purchases. The supplementary comparison in [notebook 05](notebooks/05_preprocessing.ipynb) applies 0.44 to those same periods and gives **0.7745**. Reusing the labels that selected the threshold can make that figure optimistic.
+**Deployment threshold.** After validation, we pooled the 2,588 out-of-fold predictions to choose **0.44** and refitted V44 on all 6,469 cleaned training purchases. The [validation F1 of 0.77085](notebooks/05_preprocessing.ipynb) uses the three thresholds chosen on earlier splits.
 
 **Why feature selection stays off.** In Section 7, requiring one vote gave the highest mean F1 (0.77162), a gain of 0.00077. It helped in the first period and lost ground in both later periods. The probe scored 0.77113. We kept the fixed inputs because no alternative improved F1 in all three periods. V44 uses median imputation, mixed encoding and no anomaly score.
 
