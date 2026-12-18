@@ -507,7 +507,7 @@ expect:
 - A long usual gap between purchases and a long time since the previous purchase lower it.
 - `peak_distance` measures how close the purchase is to one of three yearly sales peaks (around
   22 January, 24 May and 23 September). Purchases near a peak are more likely to be followed by
-  another one. This matches notebook 02's monthly repeat rates (January 69%, May 72%,
+  another one. This matches notebook 03's monthly repeat rates (January 69%, May 72%,
   September 69%; March 44%, November 47%). In train, 69% of the 1,315 purchases closest to a
   peak (`peak_distance` > 0.5) repeat, against 48% of the 3,307 closest to a trough (< −0.5).
 - **High `alignment` lowers the probability**, which looks surprising at first. `alignment`
