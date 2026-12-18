@@ -1,13 +1,10 @@
-"""
-Saving each run's results to disk.
-
-Printing to the terminal is fine while you're watching it happen, but it's gone the moment you scroll past it or close the window. This module writes the full report (per-fold scores, tuning, confusion matrix) to a timestamped file in `results/` instead, so you can open it again later, or compare two runs side by side after changing something in config.yaml.
-"""
+"""Saving each run to disk: the full report as results/run_<run>.txt and one row in the scoreboard CSV."""
 import os
 import pandas as pd
 
 from src.evaluate_regression import higher_is_better
 from src.model import model_label, model_params_text
+
 
 def save_scores(path: str, row: dict) -> pd.DataFrame:
     """Appends one run to the CSV at `path` (created if needed) and returns all runs."""
@@ -19,10 +16,7 @@ def save_scores(path: str, row: dict) -> pd.DataFrame:
 
 
 def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
-    """
-    Writes the run's settings and full report to `results_dir/run_<run>.txt` (the folder is
-    created if needed) and returns the path.
-    """
+    """Writes the run's settings and report to results_dir/run_<run>.txt and returns the path."""
     os.makedirs(results_dir, exist_ok=True)
     path = os.path.join(results_dir, f"run_{run}.txt")
 

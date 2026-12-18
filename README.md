@@ -437,8 +437,6 @@ rebuilds only a local fixed-model CSV.
 
 ## Explaining the model (class 14)
 
-[To be changed to newer final model, as well as content from docs\explain]
-
 `src/explain.py` explains the final model; `main.py` runs it after the final refit when
 `explain.enabled` is true in `config.yaml`. Every plot goes to `results/explain_<run>/`. The
 summary images below are copied to `docs/explain/` by hand, because `results/` is not shared.
@@ -463,61 +461,110 @@ background: what "an average purchase" looks like.
 The app (`app.py`) uses `shap_contributions` and `lime_rules` from the same file. Both measure
 against `bundle["background"]`: 200 cleaned training rows that `main.py` saves with the model.
 
-Results below are from run `20261214_035050`: tuned random forest, F1 0.762 ± 0.025 (nested CV),
-threshold 0.36.
+The results below explain the official V13 classifier in `models/best/model.joblib` (run
+`20261217_141607`: random forest, F1 0.765 ± 0.026, threshold 0.42). The plots come from
+rerunning `python main.py` with the V13 configuration and `explain.enabled: true` (run
+`20261218_084808`). That refit gives the same probabilities as the official model on all 986
+test purchases (largest difference 3 × 10⁻¹⁶), so it explains the submitted predictions.
+
+### What drives the model overall
 
 ![Both global rankings](docs/explain/rankings.png)
 
 **Top 3 features**
 
-| | Permutation importance (drop in ROC-AUC) | mean \|SHAP\| on test.csv (probability) |
+| | Permutation importance (drop in ROC-AUC, mean ± std) | mean \|SHAP\| on 300 test.csv purchases (probability) |
 |---|---|---|
-| 1 | `purchase_count_365d` (0.011) | `purchase_count_365d` (0.041) |
-| 2 | `prior_mean_gap_days` (0.007) | `prior_mean_gap_days` (0.039) |
-| 3 | `past_repeat_rate` (0.007) | `spend_365d` (0.036) |
+| 1 | `peak_distance` (0.0084 ± 0.0017) | `purchase_count_365d` (0.039) |
+| 2 | `purchase_count_365d` (0.0074 ± 0.0020) | `spend_365d` (0.032) |
+| 3 | `alignment` (0.0063 ± 0.0055) | `prior_mean_gap_days` (0.032) |
 
-The first two features are the same in both rankings: how often the customer bought in the
-last year, and their usual gap between purchases. The third differs, but in the permutation
-importance `past_repeat_rate` (0.0071) and `spend_365d` (0.0070) are tied well within their
-standard deviations. In SHAP, `past_repeat_rate` comes 4th (0.033). So both methods point to the
-same four variables, and the order among them isn't meaningful. The two methods also measure
-different things:
-- SHAP measures how much a variable *moves* the probability.
-- Permutation importance measures how much the model *needs* it to rank customers correctly.
+The two rankings share a core: `purchase_count_365d`, `spend_365d` and `prior_mean_gap_days`
+are in the top 5 of both. In the permutation importance, `spend_365d` and `prior_mean_gap_days`
+(both 0.0059) are 4th and 5th, within one standard deviation of 2nd and 3rd. The order differs
+for three reasons:
 
-When many columns carry the same information, permutation importance makes each of them look
-less important, because the model falls back on the others. All five `purchase_count_*`
-columns shuffled together cost 0.048 ROC-AUC, four times more than the best single one (0.011).
-The same happens with the spend columns (0.030 as a group vs 0.007 for `spend_365d` alone).
+- **Redundant history columns share their importance.** Shuffling one purchase count barely
+  hurts the model, because it falls back on the other counts. Shuffled together, the five
+  `purchase_count_*` columns cost 0.039 ROC-AUC, the four spend columns 0.026 and the four
+  recency columns 0.013: each group more than any single column. The two seasonal features
+  have almost no substitute. The only other calendar input, `purchase_month_category`, costs
+  0.0010. So shuffling them removes information the model cannot recover elsewhere.
+- **`alignment` is unstable across folds.** Its standard deviation (0.0055) is almost as large
+  as its mean, so its 3rd place is less reliable than the others.
+- **`past_repeat_rate` moves predictions without improving the ranking much.** It is 4th by
+  SHAP (0.029) but its permutation importance (0.0028 ± 0.0030) is not clearly above zero. A
+  customer's past repeat rate describes the same habit as their purchase counts and usual gap,
+  so the model loses little when it is shuffled.
 
 ![SHAP beeswarm](docs/explain/shap_beeswarm.png)
 
-The beeswarm shows that the directions make business sense:
-- Many purchases, high spend and a high past repeat rate raise the probability.
-- A long usual gap between purchases and a long time since the last purchase lower it.
+**Directions.** The beeswarm shows the directions, and all but one are what the business would
+expect:
 
-The line discount (`Total Desc_ Linha`) ranks 5th in both methods, which is worth checking with
-the business.
+- Many purchases in the last year (and the last 180 and 90 days), high spend in the last year
+  and a high past repeat rate raise the probability.
+- A long usual gap between purchases and a long time since the previous purchase lower it.
+- `peak_distance` measures how close the purchase is to one of three yearly sales peaks (around
+  22 January, 24 May and 23 September). Purchases near a peak are more likely to be followed by
+  another one. This matches notebook 02's monthly repeat rates (January 69%, May 72%,
+  September 69%; March 44%, November 47%). In train, 69% of the 1,315 purchases closest to a
+  peak (`peak_distance` > 0.5) repeat, against 48% of the 3,307 closest to a trough (< −0.5).
+- **High `alignment` lowers the probability**, which looks surprising at first. `alignment`
+  measures how close this purchase falls to the customer's earlier purchases in the same
+  four-month cycle. In train, purchases with alignment above 0.4 repeat 34% of the time (1,473
+  purchases), against 58–71% in every other band. Our reading: a customer whose purchases
+  always fall at the same point of the cycle tends to buy about once per cycle, so the next
+  purchase is due roughly four months (about 122 days) later, beyond the 90-day window.
+- Higher line discounts (`Total Desc_ Linha`) slightly raise the probability. This is worth
+  checking with the business: discounts may go to regular customers rather than cause returns.
 
-**Two test.csv purchases explained**
+No input describes a protected characteristic of a person. The operational categories
+(salesperson, zone, warehouse, transport, payment, document series) each move the probability
+by about 0.006 or less on average.
+
+### Two test.csv purchases explained
 
 ![High probability](docs/explain/example_high.png)
 
-*Purchase 10001654: probability 0.87 (the average purchase is 0.51).* The customer bought 10
-times in the last year (+0.077), usually buys every 40 days (+0.048), spent about 7,900 EUR in
-that year (+0.044) and came back after 77% of their past purchases (+0.038). LIME picks the same
-variables in the same direction (`purchase_count_365d > 7`: +0.092, `past_repeat_rate > 0.74`:
-+0.063, ...). Its fidelity R² is 0.42, so its linear model is a reasonable description of the
-forest around this purchase.
+*Purchase 10003351: probability 0.88 (the average purchase is 0.52).* The customer bought 15
+times in the last year (+0.065), usually buys every 34 days (+0.043), spent about 43,000 EUR in
+that year (+0.040) and came back after 86% of their past purchases (+0.039). LIME picks the same
+variables in the same direction (`purchase_count_365d > 7`: +0.085, `past_repeat_rate > 0.74`:
++0.056, `spend_365d > 6,843`: +0.050, `prior_mean_gap_days <= 47.7`: +0.046). Its fidelity R² is
+0.36, above the 0.3 rule of thumb, so it is a reasonable second opinion. Its local model gives
+0.77, lower than the forest's 0.88, so its exact weights are approximate.
 
 ![Low probability](docs/explain/example_low.png)
 
-*Purchase 10002191: probability 0.25.* The customer spent only about 640 EUR in the last year
-(−0.049), usually waits about 111 days between purchases (−0.035), bought only twice in the last
-year (−0.033) and not at all in the last 90 days (−0.021). LIME agrees on the variables and
-directions (`prior_mean_gap_days > 104`: −0.070, `1 < purchase_count_365d <= 3`: −0.043). But its
-fidelity R² is 0.23, below the 0.3 rule of thumb, so here LIME is only a rough sketch: we rely on
-SHAP, whose contributions add up exactly to the probability.
+*Purchase 10001550: probability 0.26.* This purchase falls where the customer usually buys in
+the cycle (alignment 0.5: −0.039). The customer usually waits 185 days between purchases
+(−0.031), came back after only 47% of past purchases (−0.031), bought once in the last year
+(−0.030), last bought 246 days ago (−0.028) and spent about 625 EUR in that year (−0.025). LIME
+agrees on the variables and directions (`prior_mean_gap_days > 103.9`: −0.060,
+`spend_365d <= 637.7`: −0.047, `purchase_count_365d <= 1`: −0.046, `alignment > 0.37`: −0.046).
+But its fidelity R² is 0.25, below the 0.3 rule of thumb, and its local model gives 0.38, not
+0.26. So here we rely on SHAP, whose contributions add up exactly to the probability.
+
+### What it means for the commercial team
+
+- **The model mainly reads the customer's buying rhythm.** It asks whether this customer usually
+  buys more often than every 90 days: purchases in the last year, the usual gap and the past
+  repeat rate. Regular customers with short gaps, like purchase 10003351, are very likely to
+  return without help. They are candidates for retention and account management, not
+  incentives.
+- **Incentives should go to infrequent customers.** Customers with long usual gaps, few
+  purchases in the last year and a long time since their previous purchase, like purchase
+  10001550, are the ones unlikely to return within 90 days.
+- **Timing matters.** Purchases near the late-January, late-May and late-September peaks are
+  followed by another purchase more often. A purchase made in a trough (March, July, November)
+  is a stronger signal that the customer needs a reason to come back. Customers who buy once
+  per cycle at the same time (high `alignment`) predictably fall outside the 90-day window. A
+  reminder timed before their usual date could test whether their next purchase can be brought
+  forward.
+- **These are associations, not causes.** The explanations describe what the model learned
+  from past purchases. For example, the positive effect of line discounts does not show that
+  discounts make customers return. Testing that needs an experiment.
 
 ## Dataset
 

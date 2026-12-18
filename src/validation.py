@@ -1,16 +1,10 @@
-"""Time-based validation folds, each cleaned the way test.csv is cleaned.
-
-test.csv holds purchases made after the training period (it starts 98 days after the last
-training purchase), so validation copies that:
-  - training rows: purchases more than `label_horizon_days` before the validation block, so
-    their labels (which look 90 days ahead) never look into it;
-  - validation rows: the next block of purchases, cleaned with is_train=False (no row dropped);
-  - history: what the validation rows may be checked against during cleaning. Every purchase
-    before the validation block is already known by then, so with gap_rows_as_history the
-    gap rows are included too, with their targets removed. The validation rows never use each
-    other, as a test row never uses other test rows.
-
-time_folds is the function from notebook 05, Section 4, with the history rows added.
+"""Time-based validation folds, each cleaned the way test.csv is cleaned (test.csv starts 98 days
+after the last training purchase):
+  - training rows: purchases more than `label_horizon_days` before the validation block, so their
+    90-day labels never look into it;
+  - validation rows: the next block, cleaned like test rows (no row dropped, no targets);
+  - history: what cleaning checks the validation rows against (with gap_rows_as_history, the gap
+    rows too, without their targets). Validation rows never use each other.
 """
 from dataclasses import dataclass, field
 

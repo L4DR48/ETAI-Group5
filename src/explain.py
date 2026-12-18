@@ -1,33 +1,12 @@
 """Explaining the model (class 14): permutation importance, SHAP and LIME.
 
-Two kinds of use:
+main.py / main_regression.py call explain_global and explain_rows after the final refit (plots in
+results/explain_<run>/); the app calls shap_contributions and lime_rules for one purchase.
+`background` (cleaned training rows saved in bundle["background"]) is "the average purchase".
 
-1. main.py and main_regression.py after the final refit:
-     explain_global  -> permutation importance on the time-based folds, SHAP bar and beeswarm,
-                        both rankings side by side (rankings.png), and the rankings as text
-     explain_rows    -> for each chosen purchase: SHAP waterfall, LIME plot, both side by side
-   Every plot is saved in results/explain_<run>/.
-
-2. The client app (src/client.py -> app.py), one purchase at a time:
-     shap_contributions(pipeline, X, background=None) -> pd.Series
-         one contribution per column the preprocessor outputs (its get_feature_names_out names,
-         e.g. "numeric__spend_365d", "categorical__payment_type_12"), for the single row X.
-         attrs: base_value (the average prediction over the background), prediction, units.
-     lime_rules(pipeline, X, background) -> (DataFrame[rule, weight], fidelity R²)
-
-`background` is a sample of cleaned training rows (model inputs, what predictors() returns):
-Both trainers save training examples in bundle["background"]. SHAP measures every
-contribution against it ("compared with an average purchase") and LIME samples around it.
-
-Differences from the class notebook, for this project:
-  - permutation importance runs on our time-based Fold objects (each fold already cleaned with
-    only its own history), not on cv.split, and is scored with a threshold-free metric
-    (explain.scoring, default roc_auc), because F1 depends on the decision threshold;
-  - our encoder is onehot_target, so SHAP sees one column per one-hot level: for the global
-    plots and the reports the levels are summed back into their variable (original_feature);
-  - explain.groups shuffles correlated columns together (e.g. all the purchase_count_* windows),
-    since shuffling one of them alone understates it: the model falls back on its neighbours;
-  - LIME keeps "missing" as its own category (missing payment_type etc. is informative here).
+Differences from the class notebook: permutation importance runs on our time-based folds and
+uses ROC AUC (F1 depends on the threshold); one-hot levels are summed back into their variable;
+explain.groups shuffles correlated columns together; LIME keeps "missing" as its own category.
 """
 import os
 
@@ -103,21 +82,10 @@ def _sample(X: pd.DataFrame, n: int, random_state=None) -> pd.DataFrame:
 
 def shap_explanation(pipeline, X: pd.DataFrame, background: pd.DataFrame = None, n_background: int = 100,
                      random_state=None):
-    """
-    SHAP values of the model's output for the rows of X (model inputs), one value per column
-    the model receives. For a classifier the output is the probability of the positive class:
-    per row, base value (the average probability over the background rows) + contributions =
-    the model's probability. For a regressor it is the prediction (log1p(spend) if the model
-    was fitted on the log).
-
-    Tree models use TreeExplainer (exact and fast). Other models (e.g. the oblique random
-    forest, a BaggingClassifier) use SHAP's model-agnostic explainer on the model step (slower).
-    Without a background, TreeExplainer uses the trees' own training-row counts as the
-    "average"; for a random forest that is still the probability, for boosting it is log-odds
-    (units says which).
-
-    Returns (explanation, units).
-    """
+    """(SHAP explanation, units) for the rows of X, one value per column the model receives:
+    base value (average over the background) + contributions = the model's output (probability
+    for a classifier, prediction for a regressor). Linear models use LinearExplainer, trees
+    TreeExplainer, anything else SHAP's model-agnostic explainer (slower)."""
     import shap
 
     model = pipeline[-1]
@@ -161,15 +129,8 @@ def shap_explanation(pipeline, X: pd.DataFrame, background: pd.DataFrame = None,
 
 
 def shap_contributions(pipeline, X: pd.DataFrame, background: pd.DataFrame = None) -> pd.Series:
-    """
-    For the app: the SHAP contributions of the single row X (model inputs), one per column the
-    preprocessor outputs (get_feature_names_out names; the app sums the one-hot levels per
-    variable). Columns removed by feature selection get 0: the model never saw them.
-
-    attrs: base_value (average prediction over the background), prediction (the model's output
-    for this row: base_value + the sum of the contributions), units ("probability",
-    "log-odds" or "prediction").
-    """
+    """For the app: SHAP contributions of the single row X, one per preprocessor column (0 for
+    columns feature selection removed). attrs: base_value, prediction, units."""
     explanation, units = shap_explanation(pipeline, X.iloc[[0]], background, random_state=0)
     contributions = pd.Series(explanation.values[0], index=explanation.feature_names, dtype=float)
     contributions = contributions.reindex(preprocessor_names(pipeline), fill_value=0.0)
@@ -271,13 +232,8 @@ def lime_explanations(pipeline, background: pd.DataFrame, X_rows: pd.DataFrame, 
 
 def lime_rules(pipeline, X: pd.DataFrame, background: pd.DataFrame, num_features: int = 5,
                num_samples: int = 2000, random_state: int = 0):
-    """
-    For the app: LIME for the single row X (model inputs). Returns (rules, fidelity R²):
-    rules is a DataFrame with columns "rule" (e.g. "purchase_count_90d > 2.00") and "weight"
-    (in the model's output units: + raises it, - lowers it); R² is how well LIME's linear model
-    fits the pipeline around this purchase (below about 0.3: don't trust the rules).
-    rules.attrs["local_prediction"]: what LIME's linear model predicts for this purchase.
-    """
+    """For the app: (rules [rule, weight], fidelity R²) of LIME for the single row X. Below an R²
+    of about 0.3 the rules are not trustworthy. rules.attrs["local_prediction"]: LIME's own estimate."""
     lime = lime_explanations(pipeline, background, X.iloc[[0]], num_features, num_samples, random_state)[0]
     rules = pd.DataFrame(lime.as_list(), columns=["rule", "weight"])
     rules.attrs["local_prediction"] = float(np.ravel(lime.local_pred)[0])
@@ -300,12 +256,9 @@ def _shuffle_drop(fitted, X, y, columns, scorer, baseline, n_repeats, rng):
 
 def permutation_importances(pipeline, folds, scoring: str = "roc_auc", columns: list = None, groups: dict = None,
                             n_repeats: int = 5, random_state=None) -> pd.DataFrame:
-    """
-    How much `scoring` drops when one input column (or a group of columns, shuffled together)
-    is shuffled, on the validation rows of each time-based fold, by a copy of the pipeline
-    fitted on that fold's training rows (on rows it trained on, it would measure what the
-    model memorised). Mean and std over the folds. Groups are reported as "group: <name>".
-    """
+    """Drop in `scoring` when a column (or a group, shuffled together) is shuffled, on each fold's
+    validation rows, by a copy of the pipeline fitted on that fold's training rows. Mean and std
+    over the folds; groups appear as "group: <name>"."""
     scorer = get_scorer(scoring)
     rng = np.random.default_rng(random_state)
     columns = list(columns if columns is not None else folds[0].X_val.columns)
@@ -408,16 +361,9 @@ def spend_units(log_target):
 
 def explain_global(pipeline, X: pd.DataFrame, folds, config: dict, out_dir: str,
                    X_explain: pd.DataFrame = None) -> str:
-    """
-    Global explanations of the final pipeline (fitted on X, the cleaned training rows), saved
-    to out_dir: permutation_importance.png (on the time-based folds), shap_bar.png and
-    shap_beeswarm.png (one-hot levels summed into their variable), rankings.png (both side by
-    side). Returns both rankings as text, for the terminal and the run report.
-
-    X_explain: the rows SHAP explains (main.py: the test.csv purchases, which the final model
-    never trained on; a model is often more confident on its own training rows). X stays the
-    background, "an average purchase". Default: rows of X.
-    """
+    """Global explanations of the final pipeline, saved to out_dir (permutation_importance.png,
+    shap_bar.png, shap_beeswarm.png, rankings.png), returned as text. SHAP explains X_explain
+    (main.py: test.csv rows, never trained on) against X, the training rows, as background."""
     import shap
 
     settings, log_target = _report_settings(pipeline, config)
@@ -486,19 +432,14 @@ def choose_rows(pipeline, X: pd.DataFrame, ids=None, random_state=None) -> pd.Da
     if ids:
         return X.loc[ids]
     output = pd.Series(_positive_output(pipeline)(X), index=X.index).sort_index()
-    # Rounded, so that ties (the forest's probabilities differ in the 16th decimal between calls)
-    # always go to the smallest ID: main.py and scripts/lime_stability.py pick the same purchases
+    # Rounded so ties always go to the smallest ID (probabilities can differ in the 16th decimal)
     picks = [(output - output.quantile(q)).abs().round(9).idxmin() for q in (0.9, 0.1)]
     return X.loc[list(dict.fromkeys(picks))]
 
 
 def explain_rows(pipeline, X: pd.DataFrame, rows: pd.DataFrame, config: dict, out_dir: str) -> str:
-    """
-    Explains each purchase of `rows` (model inputs, indexed by ID; main.py: test.csv purchases)
-    with a SHAP waterfall (shap_waterfall_<ID>.png), a LIME plot (lime_<ID>.png) and both side
-    by side (row_<ID>.png), saved to out_dir. X (the training rows) is the background: what "an
-    average purchase" looks like, and where LIME takes its spread from. Returns both as text.
-    """
+    """SHAP waterfall, LIME plot and both side by side (row_<ID>.png) for each purchase of `rows`,
+    with X (the training rows) as background. Returns both explanations as text."""
     import shap
 
     if rows.empty:

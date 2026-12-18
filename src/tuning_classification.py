@@ -1,11 +1,8 @@
 """
-Hyperparameter tuning with Optuna, and nested cross-validation, on prepared time-based folds.
+Hyperparameter tuning with Optuna and nested cross-validation, on the time-based folds.
 
-Every candidate is the whole pipeline, scored by `evaluate_folds` on the same folds, with its
-own decision threshold chosen on its validation predictions (all folds pooled, or the most
-recent fold only: threshold.choose_on). The best trial's score is the
-maximum of many noisy scores, so it is optimistic; the honest estimate of "tune, then refit"
-comes from `nested_cross_validate`.
+Each trial scores the whole pipeline with its own decision threshold. The best trial's score is
+the maximum of many noisy scores (optimistic); nested_cross_validate gives the honest estimate.
 """
 import optuna
 import pandas as pd
@@ -17,15 +14,8 @@ from src.model import pipeline_params, suggest
 
 def tune_pipeline(pipeline, folds, selection_metric: str, threshold_config: dict, search_space: dict,
                   n_trials: int, random_state: int):
-    """
-    Runs an Optuna study (seeded TPE sampler). Each trial sets one value per entry of
-    `search_space` (keys are Pipeline parameter names, e.g. `model__max_depth`) on a fresh copy
-    of `pipeline` and returns its mean validation `selection_metric` over `folds`, at the
-    threshold chosen for that trial.
-
-    Returns (best_pipeline, best_threshold, study): an unfitted copy of `pipeline` with the best
-    trial's hyperparameters, that trial's threshold, and the study with every trial.
-    """
+    """Seeded Optuna study maximising the mean validation `selection_metric` over `folds`.
+    Returns (unfitted best pipeline, its threshold, study)."""
     def objective(trial):
         candidate = clone(pipeline).set_params(**pipeline_params(suggest(trial, search_space), search_space))
         fold_scores, _, threshold = evaluate_folds(candidate, folds, [selection_metric], selection_metric,
@@ -42,16 +32,9 @@ def tune_pipeline(pipeline, folds, selection_metric: str, threshold_config: dict
 
 def nested_cross_validate(pipeline, outer_folds, inner_folds, metrics: list, selection_metric: str,
                           threshold_config: dict, search_space: dict, n_trials: int, random_state: int):
-    """
-    Honest estimate of the tuning procedure. For every outer fold: tune on its inner folds
-    (`inner_folds[k]`, built from the outer fold's training rows only), refit the best pipeline
-    on the outer training rows, and score it on the outer validation rows at the threshold
-    chosen in the tuning (on the inner folds, with the threshold.choose_on rule: "last" = the
-    most recent inner fold). The outer validation rows take no part in any choice.
-
-    Returns (fold_scores, oof_proba), with two extra kinds of columns in fold_scores:
-    `inner_best` (the tuning score inside that fold) and the hyperparameters chosen.
-    """
+    """Honest estimate of tuning: each outer fold tunes on its inner folds (its own training rows),
+    refits the best pipeline and scores the outer validation rows at the tuned threshold.
+    Returns (fold_scores with inner_best and the chosen hyperparameters, oof_proba)."""
     tables, oof = [], []
     for number, (outer, inner) in enumerate(zip(outer_folds, inner_folds), start=1):
         best_pipeline, threshold, study = tune_pipeline(pipeline, inner, selection_metric, threshold_config,
