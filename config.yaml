@@ -1,7 +1,7 @@
 data:
   train_path: "data/train.csv"
   test_path: "data/test.csv"            # the Kaggle rows: predicted only, never used to train or to choose
-  customers_path: "data/clientes.csv"   # customer table, joined on customer_id (for island_missing)
+  customers_path: "data/clientes.csv"   # customer table, joined on customer_id (island flag and geography)
   id_column: "ID"                       # row identifier, also the Kaggle submission key
   customer_column: "customer_id"
   date_column: "purchase_date"
@@ -14,7 +14,7 @@ cv:
   # purchases, validate on the next block. Random folds would train on a customer's future.
   n_splits: 3
   initial_train_fraction: 0.6           # first fold trains on the earliest 60% of the rows
-  # V13 excludes the gap purchases from training and repair history. The first test
+  # V44 excludes the gap purchases from training and repair history. The first test
   # purchase is 98 days after the last training purchase.
   label_horizon_days: 90
   gap_rows_as_history: false
@@ -49,14 +49,15 @@ preprocessing:
     "purchase_count_180d", "spend_180d", "purchase_count_365d", "spend_365d"
   ]
   # Built by add_candidate_features (notebook 04). Originally: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate", "past_labels_known", "spend_trend", "count_trend", "purchase_month"]
-  # V13 keeps its original calendar and invoice inputs. The four new spending terms belong to Ridge.
+  # V44 retains the V13 calendar and invoice inputs. The four new spending terms belong to Ridge.
   engineered_features: ["gap_ratio", "tax_rate", "island_missing", "past_repeat_rate",
                         "alignment", "peak_distance", "cost_fraction"]
   past_repeat_smoothing: 5                            # past_repeat_rate = (repeats + prior * m) / (n + m)
   # Originally: ["payment_type", "salesperson", "commercial_zone", "transport_method", "warehouse", "document_series"]
   categorical_features: ["payment_type", "salesperson", "commercial_zone",
                          "transport_method", "warehouse", "document_series",
-                         "purchase_weekday", "purchase_month_category"]
+                         "purchase_weekday", "purchase_month_category",
+                         "country_or_region", "commercial_region"]
 
   # Near-duplicates (|Spearman| > 0.95 in train). Originally: ["Total Liquido", "Total Bruto", "spend_30d"]
   drop_correlated: ["spend_30d"]
@@ -80,7 +81,7 @@ preprocessing:
   min_frequency: 20                                   # levels with fewer training rows -> "infrequent"
   # Categorical encoder: onehot (one column per level) | target (each level -> mean target of its training
   # rows, cross-fitted) | onehot_target (target encoding for the columns with more than target_encoder_min_levels
-  # levels, i.e. transport_method; one-hot for the rest) | ordinal (one integer per level, for trees) |
+  # levels, e.g. transport_method and commercial_region in V44, one-hot for the rest) | ordinal (one integer per level, for trees) |
   # count (each level -> its number of training rows) | native (no encoding: the levels reach the model as text;
   # only for model type catboost, which encodes them itself). Compared in notebook 05, Section 6.
   encoder: "onehot_target"
@@ -103,7 +104,7 @@ preprocessing:
     random_state: 42
 
 feature_selection:                                    # class 08, Section 6
-  enabled: false                                      # V13 uses the fixed feature list above.
+  enabled: false                                      # V44 uses the fixed feature list above.
   # vote (VoteSelector: forest, boosting, L1) | multi_vote (MultiSelectorVote) | probe (ProbeSelector: keep only
   # the variables more important than random_noise)
   method: "probe"
@@ -129,7 +130,7 @@ feature_selection:                                    # class 08, Section 6
 
 model:
   type: "random_forest"   # "adaboost" | "naive_bayes" | "gradient_boosting" | "hist_gradient_boosting" | "logistic_regression" | "dummy" | "random_forest" | "decision_tree" | "oblique_random_forest" | "xgboost" | "extra_trees" | "mlp" | "catboost" | "voting" (see below)
-  # V13 keeps the forest fixed. The F1 threshold is estimated again on each run.
+  # V44 keeps the forest fixed. The F1 threshold is estimated again on each run.
   params: {n_estimators: 200, max_depth: 19, min_samples_leaf: 10, max_features: sqrt,
            random_state: 42, n_jobs: 5, class_weight: balanced}
   # logistic_regression:    {max_iter: 2000, class_weight: balanced}
@@ -160,7 +161,7 @@ model:
   # weights: [1, 1]
 
 tuning:
-  enabled: false                                     # V13 uses the fixed parameters above
+  enabled: false                                     # V44 uses the fixed parameters above
   n_trials: 50                                       # 100 trials gave the same F1 (0.762)
   n_splits: 3                                        # inner folds for threshold selection and optional tuning
   random_state: 42                                  # seeds the sampler and those folds
@@ -330,7 +331,7 @@ output:
   regression_predictions_path: "submissions/regression_predictions.csv"   # ID, repeat_purchase_90d, spend_next_90d (predicted returners only)
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   model_path: "models/model.joblib"                 # local experiments only
-  submission_path: "submissions/ATI_Group_05_Version13.csv"   # ID, repeat_purchase_90d
+  submission_path: "submissions/ATI_Group_05_Version44.csv"   # ID, repeat_purchase_90d
   scoreboard: "results/runs.csv"   # one row per run; delete it when the data, cleaning or folds change
 
 client:                                             # the client interface (streamlit run app.py; logic in src/client.py)

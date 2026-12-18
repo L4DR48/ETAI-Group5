@@ -24,9 +24,9 @@ from src.client import (ACTIONS, AT_RISK, EDITABLE_HISTORY, HISTORY_COLUMNS, KEY
                         NOT_IN_CUSTOMERS, NOT_RECORDED, add_profiles, at_risk_customers,
                         calibration_table, campaign, campaign_list, category_levels, category_name, check_history,
                         compare_to_train, customer_profiles, customer_purchases, explain_purchase, group_outcomes,
-                        history_values, load_artifacts, predict_batch, predict_one, purchase_outcomes,
+                        history_values, load_artifacts, place_code, predict_batch, predict_one, purchase_outcomes,
                         purchase_summary, relative_position)
-from src.data import CATEGORICALS
+from src.data import CATEGORICALS, PROFILE_FEATURES
 
 st.set_page_config(page_title="Repeat purchase predictor", page_icon=":material/storefront:", layout="wide")
 
@@ -50,13 +50,16 @@ MIN_GROUP = 30                                   # Customers page: groups with f
 NO_VALIDATION = ("This needs the validation data of the model in use. Ask the project team to refresh it "
                  "by restoring the official classifier and validation file from the same commit.")
 
-# What each model input is called on the screens, in three groups (About the model)
+# What each model input is called on the screens, grouped for About the model
 FEATURE_GROUPS = {
     "This purchase": {
         "Total a Pagar": "Purchase total (EUR)", "Total Desc_ Linha": "Line discount (EUR)", "tax_rate": "Tax rate",
         "cost_fraction": "Cost as a share of the sale", "payment_type": "Payment type",
         "transport_method": "Delivery method", "salesperson": "Salesperson", "commercial_zone": "Sales zone",
-        "warehouse": "Warehouse", "document_series": "Document series", "island_missing": "Island not recorded"},
+        "warehouse": "Warehouse", "document_series": "Document series"},
+    "Customer profile": {
+        "country_or_region": "Country or region", "commercial_region": "Commercial region",
+        "island_missing": "Island not recorded"},
     "Customer history": {
         "prior_purchase_count": "Purchases before this one", "prior_total_spend": "Total spent before (EUR)",
         "prior_mean_purchase_value": "Average past purchase (EUR)",
@@ -169,6 +172,8 @@ def plain_reason(feature, value, sentence):
             text = f"Bought on a {calendar.day_name[int(value)]}"
         elif feature == "purchase_month_category":
             text = f"Bought in {calendar.month_name[int(value)]}"
+        elif feature in PROFILE_FEATURES:
+            text = f"{label_of(feature)} {place_code(value)}"
         elif feature == "island_missing":
             text = "Island not recorded" if int(value) else "Island recorded"
         else:
@@ -1023,8 +1028,10 @@ def customers_page():
     who_section(profiles)
     behaviour_section(past)
     predictions_section(predicted)
-    st.caption(":material/info: The model uses almost nothing from clientes.csv: only whether the island is recorded (the "
-               "country mostly repeats the tax rate). This page describes customers; it does not explain the predictions.")
+    profile_inputs = [label_of(col) for col in FEATURE_GROUPS["Customer profile"]
+                      if col in artifacts["bundle"]["features"]]
+    if profile_inputs:
+        st.caption(":material/info: Customer fields used to predict a return — " + ", ".join(profile_inputs) + ".")
 
 
 # --- Page: about the model ------------------------------------------------------------------------
@@ -1098,7 +1105,7 @@ def about_page():
             "history on the New purchase page.\n"
             "- **New customers are harder.** First purchases are only 603 of the 6,469 training purchases.\n"
             "- **Some details are filled in.** The form doesn't ask for tax amounts, so the tax rate is the training "
-            "median. A customer who is not in the customer table counts as having no island recorded.\n"
+            "median. For customers outside the lookup, geography is missing and the island counts as unrecorded.\n"
             "- **Good for ranking, not exact.** Use the probability to compare customers, not as an exact frequency.")
 
 

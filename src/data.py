@@ -12,6 +12,7 @@ LABEL = "repeat_purchase_90d"     # the classification target (also TARGET in sr
 # The six category columns, defined once for the whole project
 CATEGORICALS = ["payment_type", "salesperson", "commercial_zone",
                 "transport_method", "warehouse", "document_series"]
+PROFILE_FEATURES = ("country_or_region", "commercial_region")
 SPENDING_FEATURES = ("annual_sin", "annual_cos", "recent_excess", "historical_pace")
 
 
@@ -777,12 +778,15 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     net = net_value.where(net_value.gt(0))
     out["tax_rate"] = data["Total Imp_"].div(net)
 
-    # island_missing: 1 when the customer's island is not recorded in clientes, else 0.
-    # Left join keeps every purchase; many_to_one stops if a customer appears twice in clientes.
-    island = data[["customer_id"]].merge(
-        clientes[["customer_id", "island"]], on="customer_id", how="left", validate="many_to_one"
-    )["island"]
-    out["island_missing"] = island.isna().astype("int8").to_numpy()   # same row order as data
+    # Keep the purchase index and order. Unknown customers have missing geography.
+    requested = clientes.columns if requested_features is None else requested_features
+    fields = [name for name in PROFILE_FEATURES if name in requested]
+    profiles = data[["customer_id"]].join(
+        clientes.set_index("customer_id")[["island", *fields]], on="customer_id", validate="many_to_one"
+    )
+    out["island_missing"] = profiles["island"].isna().astype("int8")
+    for name in fields:
+        out[name] = profiles[name]
 
     # Trends: the last 90 days minus the 90 days before them (> 0: buying more lately). NaN if an input is NaN
     out["spend_trend"] = data["spend_90d"] - (data["spend_180d"] - data["spend_90d"])
@@ -808,7 +812,7 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
         out["past_labels_known"] = past["past_labels_known"]
         out["past_repeat_rate"] = past["past_repeat_rate"]
 
-    # V13 treats weekdays (Monday = 0) and months as categories. The cosine is
+    # The classifier treats weekdays (Monday = 0) and months as categories. The cosine is
     # 1 at the seasonal peak and -1 halfway between successive peaks.
     out["purchase_weekday"] = dates.dt.dayofweek.astype("Int8").astype("string")
     out["purchase_month_category"] = dates.dt.month.astype("Int8").astype("string")
@@ -816,7 +820,7 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     out["peak_distance"] = np.cos(_cycle_angle(dates))
     out["cost_fraction"] = data["Custo"].div(net).fillna(0)
 
-    # Notebooks can request all candidates. V13 skips these regression inputs entirely.
+    # Notebooks can request all candidates. The classifier skips these regression inputs entirely.
     if requested_features is not None and set(SPENDING_FEATURES).isdisjoint(requested_features):
         return out
 

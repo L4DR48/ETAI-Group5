@@ -1,6 +1,6 @@
 # ETAI-Group5
 
-**Final submission:** `submissions/ATI_Group_05_Version13.csv`, chosen by validation F1, not the public Kaggle score.
+**Current classification output** — [ATI_Group_05_Version44.csv](submissions/ATI_Group_05_Version44.csv). V44 was selected by mean temporal validation F1.
 
 ## Repository structure
 
@@ -108,21 +108,22 @@ the current machine. They do not commit, push or approve a release.
   Git history records a null commit. Training also records source hashes.
 
 The model files are compressed and checked against a 100 MiB limit before
-promotion. Keep local experiments out of Git. Before replacing V13 with a
+promotion. Keep local experiments out of Git. Before replacing V44 with a
 different official classifier, update `output.submission_path` to a new version
 and regenerate both prediction files. Check that the selected Kaggle file
 matches the output from a fresh checkout.
 
-## V13 classification and the updated Ridge forecast on Duarte
+## V44 classification and the official Ridge forecast
 
-The training defaults in `config.yaml` reproduce the V13 Random Forest.
+The training defaults in `config.yaml` reproduce the V44 Random Forest.
 Only Ridge adds `annual_sin`, `annual_cos`, `recent_excess` and `historical_pace`
 to its existing inputs. The fifth experimental term, `typical_quarter`, is excluded.
 See
 [notebook 04, Section 10](notebooks/04_feature_engineering.ipynb) for the formulas,
 the feature comparisons and the limitations of reusing the three time periods.
 
-Run both training commands once, then use the local predictions and app.
+For the saved V44 and Ridge models, use the commands in [Using the shared models](#using-the-shared-models).
+To reproduce the fits locally and check them separately, run the commands below.
 
 ```bash
 python main.py
@@ -134,8 +135,8 @@ python -m streamlit run app.py -- --local
 
 | Model | Validation over three periods | Output on the supplied data |
 |---|---|---|
-| V13, seed 42 | F1 **0.76481 ± 0.02562**, ROC AUC 0.81823 | Threshold 0.42, 720 of 986 purchases predicted to return |
-| Ridge with the annual rule | RMSE **€1,982.09 ± €127.61**, MAE €1,166.18, R² 0.57106 | A conditional spend estimate for each of those 720 purchases |
+| V44, seed 42 | F1 **0.77085 ± 0.02430**, ROC AUC 0.81898 | Threshold 0.44, 683 of 986 purchases predicted to return |
+| Ridge with the annual rule | RMSE **€1,982.09 ± €127.61**, MAE €1,166.18, R² 0.57106 | A conditional spend estimate for each of those 683 purchases |
 
 The new Ridge uses 50 Optuna trials to choose alpha on earlier data within each
 training window. The outer folds and the saved model then apply the same spending
@@ -148,12 +149,11 @@ The saved model retains its own rule settings. SHAP and LIME explain the
 estimator before these adjustments.
 
 The local CSVs are `submissions/local_predictions.csv` and
-`submissions/local_predictions_regression.csv`. The classifier matches the
-reviewed V13 submission. Use `--local` for the updated Ridge forecast. Without
-`--local`, prediction and the app use the reviewed V13 and earlier Ridge in `models/best/`.
-The following sections describe those reference models.
+`submissions/local_predictions_regression.csv`. By default, prediction and
+the app load V44 and the four-feature Ridge with the annual rule from `models/best/`.
+Use `--local` only to try models from a separate training run.
 
-## V13 repurchase classifier
+## Repurchase classifier
 
 ### How V12 informed V13
 
@@ -192,7 +192,22 @@ same as the fixed settings. We also tried the four new spending features in the
 classifier (V42, F1 **0.770 ± 0.026**). The gain is within one standard deviation,
 so V13 keeps its inputs.
 
-### Reproducing the reviewed V13 submission
+### From V13 to V44
+
+V44 (run `20261218_151340`) adds `country_or_region` and `commercial_region`
+to the 35 V13 inputs, including `island_missing`. The pipeline looks up these
+two categories in `clientes.csv` by `customer_id`. An unmatched customer has
+missing location values. Each training fold fits its own encoders. In the
+full training set, the country uses one-hot encoding and the commercial
+region uses cross-fitted target encoding.
+
+On identical time splits, mean F1 rose from **0.76481** to **0.77085**.
+The gain was positive in all three periods. We compared several variants
+on these periods, so the improvement may be optimistic. See
+[notebook 04, Section 8.2](notebooks/04_feature_engineering.ipynb).
+The four new spending features remain exclusive to Ridge.
+
+### Reproducing the V44 submission
 
 To reproduce the shared submission from the saved classifier, run
 
@@ -200,12 +215,12 @@ To reproduce the shared submission from the saved classifier, run
 python predict.py
 ```
 
-This writes `submissions/ATI_Group_05_Version13.csv`. Earlier submissions are in the
-git history and `results/runs.csv`. Running `python main.py`
-followed by `python predict.py --local` reproduces the same decisions with a
-fresh V13 fit. The regression feature list is separate.
+This writes `submissions/ATI_Group_05_Version44.csv`. The saved V13 CSV stays
+available for comparison. V44 changes 45 of its decisions, with 41 fewer
+returns and four new ones. Running `python main.py` followed by
+`python predict.py --local` reproduces the same V44 decisions in a separate file.
 
-V13 fixes the balanced Random Forest at 200 trees, depth 19, at least 10 samples per
+V44 keeps the balanced Random Forest at 200 trees, depth 19, at least 10 samples per
 leaf, square-root feature sampling and seed 42. Optuna and feature selection are off.
 The calendar features encode weekday and month as categories. The seasonal cosine
 has three peaks per year, starting on day 22. Customer alignment averages the cosine
@@ -216,9 +231,9 @@ undefined ratios.
 For each of three chronological validation periods, the classifier uses only training
 purchases more than 90 days before that period. Three earlier folds within that
 training window select the F1 threshold. On the supplied data these thresholds are
-0.32, 0.36 and 0.40, giving mean validation F1 **0.76481**. Pooling the out-of-fold
-training probabilities selects **0.42** for the final model. Each test purchase uses
-its own row, training history and the customer table. V13 predicts 720 positives
+0.37, 0.44 and 0.39, giving mean validation F1 **0.77085**. Pooling the out-of-fold
+training probabilities selects **0.44** for the final model. Each test purchase uses
+its own row, training history and the customer table. V44 predicts 683 positives
 among 986 purchases.
 
 ## Predicting spend over the next 90 days
@@ -226,7 +241,7 @@ among 986 purchases.
 **How the two models fit together.** The spend model trains only on returners with a
 known amount (3,560 of 6,469 training purchases). `predict_regression.py` takes its rows
 from the classification file, so the spend file has a row for exactly the purchases marked
-as returning (for V13, 720 of the 986 test purchases). A predicted returner never gets
+as returning (for V44, 683 of the 986 test purchases). A predicted returner never gets
 0 EUR (`regression.zero_fallback`): a prediction of 0 or less is replaced by
 `spend_365d / 4`, or by the training median if that is missing or 0.
 `tests/check_regression.py` checks that the two models agree. The app combines the
@@ -234,8 +249,10 @@ probability and the spend into the four segments, so it shows "spend if they ret
 every purchase. The regression scores are measured on customers who actually returned, so
 they do not include the classifier's errors.
 
-**Final result** (`models/best/metadata.json`): ridge, RMSE **2,125.8 ± 59.7 EUR**, R² **0.508**,
-against 2,155 for the rule `spend_365d / 4` and 3,069 for predicting the mean.
+**Official Ridge run `20261217_212515`** achieved validation RMSE **€1,982.09 ± €127.61**,
+MAE **€1,166.18** and R² **0.57106** across the three periods. The rule `spend_365d / 4`
+alone had RMSE €2,155 and predicting the training mean had RMSE €3,069.
+See [the saved metrics and settings](models/best/metadata.json).
 
 From the project root, run these commands to evaluate the official models.
 
@@ -251,8 +268,8 @@ and writes `submissions/regression_predictions.csv`, with a row for each predict
 returner only. The `spend_next_90d` column estimates spend if the customer returns.
 Validation measures errors on actual returners with a known amount.
 
-To get the spend for a different submission of `test.csv`, name it:
-`python predict_regression.py submissions/ATI_Group_05_Version13.csv`.
+To compare V13 spend estimates while keeping the V44 spend file, run
+`python predict_regression.py submissions/ATI_Group_05_Version13.csv --output submissions/Version13_spend.csv`.
 
 For other purchases, run `python predict.py orders.csv forecast.csv`, then
 `python predict_regression.py forecast.csv --input orders.csv`, which writes
@@ -279,7 +296,7 @@ columns to keep. It then refits on the full training window with that fraction.
 - **Floors:** the mean training spend (RMSE 3,069 EUR) and the rule `spend_365d / 4`
   (2,155 EUR).
 
-### Model comparison and train/validation gap
+### Initial model comparison and train/validation gap
 
 | Model | Train RMSE | Validation RMSE (± fold std) | Gap | MAE | R² |
 |---|---|---|---|---|---|
@@ -290,8 +307,11 @@ columns to keep. It then refits on the full training window with that fraction.
 | Histogram gradient boosting | 1,607 | 2,259 ± 69 | 651 | 1,290 | 0.447 |
 | Rule `spend_365d / 4` | 1,917 | 2,155 ± 51 | 238 | 1,279 | 0.495 |
 
-All values are means over the folds, scored before the zero fallback. With the fallback,
-the final ridge has validation RMSE 2,126 EUR, MAE 1,236 EUR, R² 0.508 and a gap of 371.
+The table compares the original models before the fallback for nonpositive forecasts.
+With that fallback, the earlier Ridge had validation RMSE €2,125.76 and a train–validation
+gap of €371.05. Adding the four spending inputs and the 50% annual rule reduced RMSE
+to €1,982.09 and the gap to €242.15. The standard deviation across periods rose from
+€59.69 to €127.61.
 
 - **Why ridge.** Linear regression, XGBoost and ridge are tied: 4 EUR apart, far less than
   the variation between folds. Ridge varies least between folds, overfits less than
@@ -319,16 +339,16 @@ Validation RMSE in EUR:
 
 ### Feature engineering and selection
 
-Validation RMSE in EUR, compared with the chosen setup:
+The table below compares validation RMSE in EUR for the original feature set.
 
-| Model | Chosen setup | Adding `spend_pace_ratio` | With `vote` feature selection |
+| Model | Original setup | Adding `spend_pace_ratio` | With `vote` feature selection |
 |---|---|---|---|
 | Ridge | 2,132 | 2,127 | 2,143 |
 | Linear | 2,127 | 2,128 | 2,129 |
 | XGBoost | 2,131 | 2,221 | 2,176 |
 
-- **Engineered features used:** `gap_ratio`, `tax_rate`, `island_missing` and
-  `past_repeat_rate`.
+- The official Ridge uses `gap_ratio`, `tax_rate`, `island_missing` and
+  `past_repeat_rate` plus `annual_sin`, `annual_cos`, `recent_excess` and `historical_pace`.
 - **`spend_pace_ratio`** (spend in the last 90 days against a quarter of the last 365)
   gave no real gain and hurt XGBoost, so it is not used.
 - **Feature selection** (a vote of random forest, gradient boosting and lasso, 2 of 3)
@@ -396,7 +416,7 @@ cards and tabs as New purchase, and the same probability as the table.
 
 For each selected customer, the planner uses the non-return rate in the
 corresponding validation score group. Adding these rates estimates the number
-of non-returns over the 90 days following each selected purchase. With V13 the
+of non-returns over the 90 days following each selected purchase. With V44 the
 20% example gives about 35 estimated non-returns. This assumes similar outcomes
 for similar scores over time. The data cannot tell us how an incentive would
 change those outcomes. The spend metric averages probability-weighted spend
@@ -405,8 +425,9 @@ across selected customers.
 **Customers** describes the customers of `clientes.csv` by country, region, island
 and first year, with filters. It compares them with what happened after their
 `train.csv` purchases and with the predictions for `test.csv`, and lists the
-customers at risk. Groups with fewer than 30 purchases are greyed out. The model
-uses only `island_missing` from this table, so the page does not explain predictions.
+customers at risk. Groups with fewer than 30 purchases are greyed out. The classifier
+uses country, commercial region and the missing-island flag. Only the flag
+enters the spend model.
 
 **About the model** shows the saved run's validation scores and calibration.
 The chart compares predicted and observed return rates for groups of validation

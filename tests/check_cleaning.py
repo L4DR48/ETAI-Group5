@@ -71,7 +71,8 @@ for name in ["train_clean", "test_clean"]:
     date_is_date = pd.api.types.is_datetime64_any_dtype(loaded["purchase_date"])
     print(f"   {name}: categories as text: {categories_are_text} | purchase_date as date: {date_is_date}")
 
-CANDIDATES = ["gap_ratio", "tax_rate", "island_missing", "spend_trend", "count_trend", "spend_pace_ratio", "purchase_month",
+CANDIDATES = ["gap_ratio", "tax_rate", "island_missing", "country_or_region", "commercial_region",
+              "spend_trend", "count_trend", "spend_pace_ratio", "purchase_month",
               "past_labels_known", "past_repeat_rate", "purchase_weekday", "purchase_month_category",
               "alignment", "peak_distance", "cost_fraction",
               "annual_sin", "annual_cos", "recent_excess", "historical_pace"]

@@ -30,7 +30,29 @@ class Version13Tests(unittest.TestCase):
         self.assertEqual(set(spend) - set(classifier),
                          {"annual_sin", "annual_cos", "recent_excess", "historical_pace"})
         self.assertEqual(set(classifier) - set(spend),
-                         {"peak_distance", "alignment", "cost_fraction", "purchase_weekday", "purchase_month_category"})
+                         {"peak_distance", "alignment", "cost_fraction", "purchase_weekday", "purchase_month_category",
+                          "country_or_region", "commercial_region"})
+
+    def test_customer_geography_is_looked_up_by_id(self):
+        rows = pd.DataFrame({
+            "customer_id": [7, 9, 8, 7], "purchase_date": "2024-01-22",
+            "Custo": 20, "Total Liquido": 40, "Total Imp_": 0,
+            "days_since_previous_purchase": 20, "prior_mean_gap_days": 10, "prior_purchase_count": 2,
+            "spend_90d": 1, "spend_180d": 2, "spend_365d": 12,
+            "purchase_count_90d": 1, "purchase_count_180d": 2, LABEL: 0,
+        }, index=[12, 4, 17, 3])
+        profiles = pd.DataFrame({"customer_id": [8, 7], "island": [None, "IS1"],
+                                 "country_or_region": ["CT1", "CT2"], "commercial_region": [None, "RG4"]})
+        fields = ["country_or_region", "commercial_region"]
+        joined = add_candidate_features(rows, profiles, requested_features=fields)
+        self.assertTrue(joined.index.equals(rows.index))
+        self.assertEqual(joined["country_or_region"].fillna("-").tolist(), ["CT2", "-", "CT1", "CT2"])
+        self.assertEqual(joined["commercial_region"].fillna("-").tolist(), ["RG4", "-", "-", "RG4"])
+        self.assertEqual(joined["island_missing"].tolist(), [0, 1, 1, 0])
+        base = add_candidate_features(rows, profiles, requested_features=["island_missing"])
+        pd.testing.assert_frame_equal(joined.drop(columns=fields), base)
+        with self.assertRaises(pd.errors.MergeError):
+            add_candidate_features(rows, pd.concat([profiles, profiles]), requested_features=fields)
 
     def test_calendar_cost_and_history_are_row_independent(self):
         rows = pd.DataFrame({
