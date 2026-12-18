@@ -836,7 +836,7 @@ def add_candidate_features(data, clientes, labelled=None, label_horizon_days=90,
     return out
 
 def load_customers(path, fields):
-    """Cleaned customer table (from data_cleaning_clients) with the requested fields."""
+    """Cleaned customer table (from notebook 05_customer_data_cleaning) with the requested fields."""
     customers = pd.read_csv(path, dtype={"customer_id": "Int64", "customer_since_year": "Int64"})
     return customers[["customer_id"] + list(fields)]
 

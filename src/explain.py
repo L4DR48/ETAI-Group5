@@ -487,7 +487,7 @@ def choose_rows(pipeline, X: pd.DataFrame, ids=None, random_state=None) -> pd.Da
         return X.loc[ids]
     output = pd.Series(_positive_output(pipeline)(X), index=X.index).sort_index()
     # Rounded, so that ties (the forest's probabilities differ in the 16th decimal between calls)
-    # always go to the smallest ID: main.py and lime_stability.py pick the same purchases
+    # always go to the smallest ID: main.py and scripts/lime_stability.py pick the same purchases
     picks = [(output - output.quantile(q)).abs().round(9).idxmin() for q in (0.9, 0.1)]
     return X.loc[list(dict.fromkeys(picks))]
 

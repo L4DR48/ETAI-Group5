@@ -13,17 +13,22 @@ Purchases explained: the test.csv IDs in explain.ids in config.yaml; with none, 
 picks (one high and one low probability), so the result matches the README examples.
 
 Run from the project folder (after main.py):
-    python lime_stability.py
-    python lime_stability.py --seeds 20 --num-features 5 10 --ids 10001654 10002191
+    python scripts/lime_stability.py
+    python scripts/lime_stability.py --seeds 20 --num-features 5 10 --ids 10001654 10002191
 """
 import argparse
 import collections
 import os
+import sys
 import warnings
+from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from main import load_config
 from src.cleaning import predictors

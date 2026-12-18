@@ -1,5 +1,23 @@
 # ETAI-Group5
 
+**Final submission:** `submissions/ATI_Group_05_Version13.csv`, chosen by validation F1, not the public Kaggle score.
+
+## Repository structure
+
+- `data/`: the supplied `train.csv`, `test.csv`, `clientes.csv` and `sample_submission.csv`.
+- `notebooks/`: data cleaning (01), EDA (02), feature engineering (03), preprocessing (04) and customer table cleaning (05).
+- `src/`: the shared code for cleaning, features, preprocessing, validation, tuning, evaluation and explanations.
+- `main.py` / `main_regression.py`: train the classifier and the spend model.
+- `predict.py` / `predict_regression.py`: write the classification and spend predictions.
+- `app.py`: the Streamlit client interface (theme in `.streamlit/`).
+- `config.yaml`: the settings for training, validation and prediction.
+- `models/best/`: the shared official models, their metadata and validation probabilities.
+- `results/`: the scoreboard `runs.csv`, the V12 report and the official spend model report and plots in `regression/`.
+- `submissions/`: the final classification file and its spend predictions.
+- `scripts/`: optional helpers (`make_oof.py`, `lime_stability.py`).
+- `tests/`: pytest tests and `check_*.py` consistency checks.
+- `docs/`: screenshots of the app and the explanation figures used below.
+
 ## Environment setup
 
 You only need to do this once per machine.
@@ -168,6 +186,12 @@ of **0.42** and mean validation F1 of **0.76481 ± 0.02562**. The two versions
 differ in features, history policy and tuning procedure, so the score difference
 cannot be attributed to any one change.
 
+**Checks on the fixed V13 settings.** Re-tuning on the V13 inputs (run
+`20261218_100129`, 50 Optuna trials, nested CV) gave F1 **0.766 ± 0.025**, the
+same as the fixed settings. We also tried the four new spending features in the
+classifier (V42, F1 **0.770 ± 0.026**). The gain is within one standard deviation,
+so V13 keeps its inputs.
+
 ### Reproducing the reviewed V13 submission
 
 To reproduce the shared submission from the saved classifier, run
@@ -176,7 +200,8 @@ To reproduce the shared submission from the saved classifier, run
 python predict.py
 ```
 
-This writes `submissions/ATI_Group_05_Version13.csv`. Running `python main.py`
+This writes `submissions/ATI_Group_05_Version13.csv`. Earlier submissions are in the
+git history and `results/runs.csv`. Running `python main.py`
 followed by `python predict.py --local` reproduces the same decisions with a
 fresh V13 fit. The regression feature list is separate.
 
@@ -227,7 +252,7 @@ returner only. The `spend_next_90d` column estimates spend if the customer retur
 Validation measures errors on actual returners with a known amount.
 
 To get the spend for a different submission of `test.csv`, name it:
-`python predict_regression.py submissions/ATI_Group_05_Version09.csv`.
+`python predict_regression.py submissions/ATI_Group_05_Version13.csv`.
 
 For other purchases, run `python predict.py orders.csv forecast.csv`, then
 `python predict_regression.py forecast.csv --input orders.csv`, which writes
@@ -406,7 +431,9 @@ summary images below are copied to `docs/explain/` by hand, because `results/` i
   probability away from the average purchase. The one-hot levels of a categorical column are
   added up into their variable.
 - **LIME**: a small linear model fitted around one purchase. Its fidelity R² says how far to
-  trust it.
+  trust it. LIME samples at random, so `python scripts/lime_stability.py` (after `main.py`)
+  explains the same purchases with several seeds and reports how often the top features stay
+  the same.
 
 SHAP and LIME explain the final model on `test.csv` purchases, which it never trained on (a
 model is often more confident on its own training rows). The training rows are only the
@@ -473,4 +500,6 @@ SHAP, whose contributions add up exactly to the probability.
 
 ## Dataset
 
-See `data/README.md`.
+- `data/train.csv`: one row per past purchase, with order totals, customer history features and the two targets, `repeat_purchase_90d` and `spend_next_90d`.
+- `data/test.csv`: the 986 purchases to score, with the same inputs and no targets. `data/sample_submission.csv` shows the Kaggle format (`ID,repeat_purchase_90d`).
+- `data/clientes.csv`: the 1,143 customers, with location, customer type and first year. Notebook 05 cleans it.

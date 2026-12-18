@@ -2,7 +2,7 @@
 Spend predictions for the returners of a chosen classification submission (no retraining):
 
     python predict_regression.py                                      the submission in config.yaml
-    python predict_regression.py submissions/ATI_Group_05_Version09.csv
+    python predict_regression.py submissions/ATI_Group_05_Version13.csv
     python predict_regression.py my_submission.csv --output spend.csv
     python predict_regression.py forecast.csv --input orders.csv      writes forecast_regression.csv
 

@@ -22,3 +22,6 @@ streamlit>=1.68
 shap>=0.46
 lime>=0.2.0.1
 matplotlib>=3.8
+
+# Tests
+pytest>=8
