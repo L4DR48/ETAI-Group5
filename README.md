@@ -78,7 +78,7 @@ Load only trusted model files. If the official files are missing, mixed across r
 | [results/](results/) | Run logs, final reports and explanation plots for both tasks |
 | [scripts/](scripts/) | Optional helpers for validation probabilities and LIME stability |
 | [tests/](tests/) | Unit tests and separate consistency checks |
-| [docs/](docs/) | App screenshots and historical V13 explanation figures |
+| [docs/](docs/) | Streamlit screenshots and Ridge regression explanation figures |
 
 ### Notebooks
 
