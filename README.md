@@ -174,7 +174,7 @@ matches the output from a fresh checkout.
 
 The [V12 tuning report](results/classification/tuning/run_20261214_102650.txt) records the Optuna search that chose V44's forest settings.
 
-Each task has a Git-ignored `local/` folder for new reports, plots and scores. The terminal scoreboard includes both local and reviewed runs. The shared CSVs and `final/` folders are reviewed snapshots. When promoting a new official model, update its shared results and check the run ID against [metadata.json](models/best/metadata.json).
+Each task has a Git-ignored `local/` folder for new reports, plots and scores. The terminal scoreboard includes both local and reviewed runs. The shared CSVs and the `final/`, `ablation/` and `tuning/` folders are reviewed snapshots. When promoting a new official model, update its shared results and check the run ID against [metadata.json](models/best/metadata.json).
 
 ## Data cleaning
 
@@ -198,11 +198,11 @@ Each task has a Git-ignored `local/` folder for new reports, plots and scores. T
 
 ## Repurchase classifier: V44 Random Forest
 
-V44 predicts, for every purchase, whether the customer will buy again within 90 days. It trains on all **6,469** cleaned training purchases, first purchases included, and uses **37 inputs**: 27 numeric (the purchase's own values, the purchase history, the rolling counts and spend, and the engineered `gap_ratio`, `past_repeat_rate` and seasonal features) and 10 categories, including `country_or_region` and `commercial_region` from `clientes.csv`. `random_noise` and the invoice totals that follow from other columns are left out. A probability of at least **0.44** counts as a return. On `test.csv` this selects 683 of 986 purchases, and only those receive a spend estimate from Ridge.
+V44 predicts, for every purchase, whether the customer will buy again within 90 days. It trains on all **6,469** cleaned training purchases, first purchases included, and has **37 inputs**: 27 numeric (the purchase's own values, the purchase history, the rolling counts and spend, and the engineered `gap_ratio`, `past_repeat_rate` and seasonal features) and 10 categories, including `country_or_region` and `commercial_region` from `clientes.csv`. Inside the pipeline, spend_30d is dropped as a near-duplicate of another column (|Spearman| > 0.95), so the forest uses 36. `random_noise` and the invoice totals that follow from other columns are left out. A probability of at least **0.44** counts as a return. On `test.csv` this selects 683 of 986 purchases, and only those receive a spend estimate from Ridge.
 
 ### How the classifier models were assessed
 
-We select models by **F1 on the positive class** (`repeat_purchase_90d = 1`), because the Kaggle competition scores submissions with it. F1 combines precision and recall for returning customers, so a model cannot score well by predicting the majority class (56% of training purchases are followed by a return). F1 depends on the decision threshold, so we choose the threshold rather than fixing it at 0.5: within each validation period it is selected on three earlier splits, which keeps the reported F1 free of threshold tuning on its own labels. The selected thresholds (0.37–0.44) are below 0.5 because missing a return costs F1 more than a false alarm at this base rate. We also report **ROC AUC**, which does not depend on the threshold and measures how well the model ranks returners above non-returners. When two models differ in F1 but not in ROC AUC, the difference comes from where the threshold falls, not from better predictions.
+We select models by **F1 on the positive class** (`repeat_purchase_90d = 1`), because the Kaggle competition scores submissions with it. F1 ignores correctly predicted non-returns, and 56% of purchases are followed by a return, so always predicting a return already scores 0.715 on our validation periods (the floor column of the run log). V44's 0.771 should be read against that floor. F1 depends on the decision threshold, so we choose the threshold rather than fixing it at 0.5: within each validation period it is selected on three earlier splits, which keeps the reported F1 free of threshold tuning on its own labels. The selected thresholds (0.37–0.44) are close to half the F1 achieved, where the F1-maximising threshold lies for calibrated probabilities (Lipton, Elkan and Narayanaswamy, 2014). We also report **ROC AUC**, which does not depend on the threshold and measures how well the model ranks returners above non-returners. When two models differ in F1 but not in ROC AUC, the difference comes from where the threshold falls, not from better predictions.
 
 ### Initial model comparison
 
@@ -321,7 +321,7 @@ The annual rule alone had mean validation RMSE €2,155.48. Predicting the train
 
 The next three tables document the original model, preprocessing and feature-selection decisions. These experiments used the earlier inputs before the nonpositive fallback, the four additional spending features and the 50/50 rule. The [regression log](results/regression/runs_regression.csv) records their validation results. The [archived reports](https://github.com/L4DR48/ETAI-Group5/tree/6d1195e18d206224640b6e09b239f217e21fc225/results/regression) also report training scores and gaps. Monetary values are rounded to whole euros.
 
-#### Initial model comparison
+#### Initial spend model comparison
 
 | Model | Train RMSE | Validation RMSE (± fold std) | Gap | MAE | R² |
 |---|---|---|---|---|---|
