@@ -15,6 +15,8 @@ Scores are means across three chronological validation periods. The ± values sh
 
 Run all commands from the repository root. Both saved models were trained with **Python 3.12.14** and **scikit-learn 1.9.1**. Use Python 3.12 and install [requirements.txt](requirements.txt) in the project environment. The model loader checks the exact scikit-learn version.
 
+If Python 3.12 is not installed, install it first. On macOS, run `brew install python@3.12` (with [Homebrew](https://brew.sh)). On Windows, run `winget install Python.Python.3.12`. Both systems can also use the installer from [python.org](https://www.python.org/downloads/). On Windows it includes the `py` launcher used below. Open a new terminal afterwards.
+
 ### macOS and Linux
 
 ```bash
@@ -206,7 +208,7 @@ We select models by **F1 on the positive class** (`repeat_purchase_90d = 1`), be
 
 ### Initial model comparison
 
-We first compared six classifiers on the same three chronological validation periods. Each was tuned, with robust scaling, median imputation and no feature selection. The table shows mean F1 across the periods. This early comparison used the inputs available then, so the scores are lower than V44's. The [run log](results/classification/runs_classification.csv) records every run.
+We first compared six classifiers on the same three chronological validation periods. Each was tuned, with robust scaling, median imputation and no feature selection. The table shows mean F1 across the periods. This early comparison used the inputs and validation setup available then, before the 13 December fixes to temporal leakage, so its scores are not directly comparable with V44's. The [run log](results/classification/runs_classification.csv) records every run.
 
 | Model | Mean F1 ± SD | Period 1 | Period 2 | Period 3 |
 |---|---:|---:|---:|---:|
@@ -217,7 +219,7 @@ We first compared six classifiers on the same three chronological validation per
 | AdaBoost | 0.7472 ± 0.0328 | 0.743 | 0.717 | 0.782 |
 | Logistic regression | 0.7353 ± 0.0350 | 0.710 | 0.720 | 0.775 |
 
-The random forest had the highest mean F1. We chose it for its score and then kept refining it. The log also holds single runs of other families, on later dates and settings that may differ from this comparison. These were a voting ensemble of random forest and histogram gradient boosting (0.7654), CatBoost (0.7628), an oblique random forest (0.7616), extra trees (0.7577) and an MLP (0.7407). None of those beat the random forest.
+The random forest had the highest mean F1. We chose it for its score and then kept refining it. The log also holds single runs of other families, on later dates and settings that may differ from this comparison. These were a voting ensemble of random forest and histogram gradient boosting (0.7654), CatBoost (0.7628), an oblique random forest (0.7616), extra trees (0.7577) and an MLP (0.7407). None of those beat the random forest's best score at the time (0.768, run `20261205_185450`).
 
 ### How V12 informed V13
 
@@ -242,7 +244,9 @@ inputs without another hyperparameter search. Both versions use
 `purchase_weekday` and `purchase_month_category`. V13 added `alignment`,
 `peak_distance` and `cost_fraction`. V12 allowed purchases in the 90-day gap
 to supply history during validation. V13 excludes them from both training
-and history to match the information available at prediction time.
+and history to mirror `test.csv`: its first purchase comes 98 days after the
+last training purchase, and the purchases in between appear in neither file
+(only the given history columns count them).
 
 The historical V13 model used a threshold of **0.42**. [Notebook 04 §8.1](notebooks/04_feature_engineering.ipynb) reproduces its mean validation F1 of **0.76481 ± 0.02562** using independently selected thresholds for each period. V12 and V13 differ in features, history policy and tuning procedure, so the score difference cannot be attributed to a single change.
 
@@ -282,7 +286,7 @@ For each period, the training window ends more than 90 days before validation. W
 
 **Deployment threshold.** After validation, we pooled the 2,588 out-of-fold predictions to choose **0.44** and refitted V44 on all 6,469 cleaned training purchases. The [validation F1 of 0.77085](notebooks/05_preprocessing.ipynb) uses the three thresholds chosen on earlier splits.
 
-**Why feature selection stays off.** In Section 7, requiring one vote gave the highest mean F1 (0.77162), a gain of 0.00077. It helped in the first period and lost ground in both later periods. The probe scored 0.77113. We kept the fixed inputs because no alternative improved F1 in all three periods. V44 uses median imputation, mixed encoding and no anomaly score.
+**Why feature selection stays off.** In [notebook 05 §7](notebooks/05_preprocessing.ipynb), requiring one vote gave the highest mean F1 (0.77162), a gain of 0.00077. It helped in the first period and lost ground in both later periods. The probe scored 0.77113. We kept the fixed inputs because no alternative improved F1 in all three periods. V44 uses median imputation, mixed encoding and no anomaly score.
 
 **Invoice columns left out.** `Total Bruto` and `Total Liquido` follow from `Total a Pagar`, discounts and tax through the invoice equations ([notebook 01 §4](notebooks/01_data_cleaning.ipynb)), and they rank almost exactly like `Total a Pagar` ([notebook 04 §9](notebooks/04_feature_engineering.ipynb)). Tax and cost enter V44 as the ratios `tax_rate` and `cost_fraction`. To test the other six raw columns (`Total Imp_`, `Total Portes`, `Total Desc_ Global`, `Custo`, `N_ Detalhes` and `invoice_count_current_purchase`), we added them back to V44 with their earlier log1p and capping and changed nothing else ([run `20261219_133424`](results/classification/ablation/run_20261219_133424.txt)). Mean F1 fell from 0.77085 to 0.77038: it rose in the first period (0.7495 vs 0.7453) and fell in the other two (0.7702 vs 0.7735 and 0.7914 vs 0.7937). Mean ROC AUC was 0.818, against 0.819 for V44. The six columns improved F1 in only one period, so they stay out.
 
@@ -290,7 +294,7 @@ Compared with the [historical V13 file](submissions/ATI_Group_05_Version13.csv),
 
 ### Where classification errors occur
 
-Across the three validation periods, V44 missed 216 returns and predicted 511 returns that did not occur. These are purchase counts. One customer can contribute multiple purchases.
+Across the three validation periods, using each period's threshold, V44 missed 216 returns and predicted 511 returns that did not occur. These are purchase counts. One customer can contribute multiple purchases.
 
 | Prior purchases | Validation purchases | Errors | Error rate |
 |---|---:|---:|---:|
@@ -397,7 +401,7 @@ Both runs use the same three validation periods and the same fallback for nonpos
 
 | Ridge run | Train RMSE | Validation RMSE ± SD | Gap | Validation MAE | Validation R² |
 |---|---:|---:|---:|---:|---:|
-| [Earlier Ridge 20261217_160642](results/regression/runs_regression.csv) | 1,754.71 | 2,125.76 ± 59.69 | 371.05 | 1,235.65 | 0.50786 |
+| [Earlier Ridge 20261217_160642](results/regression/ablation/run_20261217_160642.txt) | 1,754.71 | 2,125.76 ± 59.69 | 371.05 | 1,235.65 | 0.50786 |
 | [Official Ridge 20261217_212515](models/best/metadata.json) | 1,739.94 | 1,982.09 ± 127.61 | 242.15 | 1,166.18 | 0.57106 |
 
 Adding the four features and the annual rule lowered mean RMSE by €143.68 before rounding and narrowed the train–validation gap by €128.91. The standard deviation of validation RMSE rose from €59.69 to €127.61. These comparisons reuse the same three periods, so the improvement may be optimistic.
@@ -578,7 +582,7 @@ These figures explain the official Ridge (run `20261217_212515`). We rebuilt it 
 **Directions.**
 
 - Higher spending in the last year, last 90 days and over the customer's lifetime, a faster historical pace and a larger maximum purchase all raise the estimate.
-- **Season.** `annual_sin` is annual spend times the sine of the purchase date, which is positive from January to June. Its contribution is negative for large positive values: after a January–June purchase, the estimate is lower for the same annual spend. In train, the next 90 days of a returner with positive annual spend came to a median 0.73 × a quarter of their annual spend after January–June purchases (1,254 purchases), against 1.07 × after July–December purchases (1,843), and 1.29 × after August–October purchases.
+- **Season.** `annual_sin` is annual spend times the sine of the purchase date, which is positive from January to June. Its contribution is negative for large positive values: after a January–June purchase, the estimate is lower for the same annual spend. In the cleaned training data, the next 90 days of a returner with positive annual spend came to a median 0.75 × a quarter of their annual spend after January–June purchases (1,317 purchases), against 1.07 × after July–December purchases (1,973) and 1.31 × after August–October purchases (950) ([notebook 04 §10.4](notebooks/04_feature_engineering.ipynb)).
 - **Recent bursts fade.** A high `recent_excess` (spending more lately than the customer's usual basket implies) lowers the estimate: a strong quarter tends to be followed by a quieter one.
 - **Holding past spend fixed**, more past purchases, a longer tenure and a larger current invoice (`Total a Pagar`) lower the estimate, while larger line discounts raise it. These inputs are strongly correlated with the spending columns, so each sign describes the effect with the others held fixed. Read them together, not one at a time.
 
