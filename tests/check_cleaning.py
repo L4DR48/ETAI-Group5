@@ -8,6 +8,7 @@ d) load_clean reads the processed files with categories as text and purchase_dat
 e) add_candidate_features keeps every row in order, adds exactly the candidate features,
    and gives the same result for each test row alone as for all of test (test learns
    past_repeat_rate from train's labels).
+a) and d) are skipped until notebook 01 has written data/processed/.
 """
 import io
 import sys
@@ -38,7 +39,7 @@ def report(name, ours, reference):
         if pd.api.types.is_numeric_dtype(a) and pd.api.types.is_numeric_dtype(b):
             same = np.isclose(a, b, rtol=0, atol=1e-6, equal_nan=True)   # numbers: rounding is not a difference
         else:
-            same = a.astype(str) == b.astype(str)                          # text: exact comparison
+            same = (a.astype(str) == b.astype(str)) | (a.isna() & b.isna())   # text: exact comparison, missing = missing
         if (~same).sum() > 0:
             different[col] = int((~same).sum())
     print(f"{name}: {ours.shape} ->", "identical" if not different else f"cells that differ: {different}")
@@ -50,9 +51,16 @@ test = pd.read_csv("data/test.csv")
 train_clean = clean_transactions(train, history=train, is_train=True)
 test_clean = clean_transactions(test, history=train, is_train=False)
 
+# a) and d) read the files notebook 01 writes, which a fresh clone does not have yet.
+have_processed = all(Path(f"data/processed/{name}.csv").exists() for name in ["train_clean", "test_clean"])
+skipped = "   skipped: data/processed/ not found. Run notebooks/01_data_cleaning.ipynb first."
+
 print("a) clean_transactions vs data/processed/ from notebook 01")
-report("   train", train_clean, pd.read_csv("data/processed/train_clean.csv"))
-report("   test ", test_clean, pd.read_csv("data/processed/test_clean.csv"))
+if have_processed:
+    report("   train", train_clean, pd.read_csv("data/processed/train_clean.csv"))
+    report("   test ", test_clean, pd.read_csv("data/processed/test_clean.csv"))
+else:
+    print(skipped)
 
 print("b) each test row cleaned alone vs all of test together")
 one_by_one = pd.concat([clean_transactions(test.iloc[[i]], history=train, is_train=False) for i in range(len(test))])
@@ -65,11 +73,14 @@ cleaned = clean_transactions(new_purchase, history=train, is_train=False)
 print("   no error | categories after cleaning:", cleaned[CATEGORICALS].iloc[0].tolist())
 
 print("d) load_clean reads the processed files with the right types")
-for name in ["train_clean", "test_clean"]:
-    loaded = load_clean(f"data/processed/{name}.csv")
-    categories_are_text = all(pd.api.types.is_string_dtype(loaded[col]) for col in CATEGORICALS)
-    date_is_date = pd.api.types.is_datetime64_any_dtype(loaded["purchase_date"])
-    print(f"   {name}: categories as text: {categories_are_text} | purchase_date as date: {date_is_date}")
+if have_processed:
+    for name in ["train_clean", "test_clean"]:
+        loaded = load_clean(f"data/processed/{name}.csv")
+        categories_are_text = all(pd.api.types.is_string_dtype(loaded[col]) for col in CATEGORICALS)
+        date_is_date = pd.api.types.is_datetime64_any_dtype(loaded["purchase_date"])
+        print(f"   {name}: categories as text: {categories_are_text} | purchase_date as date: {date_is_date}")
+else:
+    print(skipped)
 
 CANDIDATES = ["gap_ratio", "tax_rate", "island_missing", "country_or_region", "commercial_region",
               "spend_trend", "count_trend", "spend_pace_ratio", "purchase_month",

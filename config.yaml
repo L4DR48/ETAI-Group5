@@ -34,7 +34,7 @@ threshold:
   grid: {low: 0.05, high: 0.95, step: 0.01}
 
 preprocessing:
-  # Removed from the original columns: Total Bruto, Total Liquido, Total Imp_, Total Portes, Total Desc_ Global,
+  # Removed from the original columns (README, "Invoice columns left out"): Total Bruto, Total Liquido, Total Imp_, Total Portes, Total Desc_ Global,
   # Custo, N_ Detalhes, invoice_count_current_purchase, random_noise
   numeric_features: [
     "Total a Pagar", "Total Desc_ Linha",

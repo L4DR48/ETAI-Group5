@@ -1,0 +1,132 @@
+Run: 20261219_133424
+Data: data/train.csv  target=repeat_purchase_90d
+Model: random_forest  params={'n_estimators': 200, 'max_depth': 19, 'min_samples_leaf': 10, 'max_features': 'sqrt', 'random_state': 42, 'n_jobs': 5, 'class_weight': 'balanced'}
+Engineered features: ['gap_ratio', 'tax_rate', 'island_missing', 'past_repeat_rate', 'alignment', 'peak_distance', 'cost_fraction']
+Preprocessing: scaler=robust  numeric imputer=median  anomaly=none
+CV: 3 time-based folds  initial_train_fraction=0.6  label gap=90 days  gap rows as history=False
+Metrics: ['accuracy', 'balanced_accuracy', 'precision', 'recall', 'f1', 'fbeta_2', 'roc_auc', 'average_precision']  selection metric: f1
+Threshold: chosen on validation predictions (all validation folds pooled; choose_on=all), grid {'low': 0.05, 'high': 0.95, 'step': 0.01}
+Feature selection: off
+Tuning: off
+============================================================
+
+Time-based folds:
+  fold 1: train 3,709 rows (2015-07-11 to 2021-05-01)   validation   848 rows (2021-07-31 to 2022-10-18, 51% repeat)
+  fold 2: train 4,586 rows (2015-07-11 to 2022-07-23)   validation   871 rows (2022-10-22 to 2023-12-08, 55% repeat)
+  fold 3: train 5,359 rows (2015-07-11 to 2023-09-05)   validation   869 rows (2023-12-09 to 2025-02-15, 61% repeat)
+
+Hyperparameters from config.yaml: {'n_estimators': 200, 'max_depth': 19, 'min_samples_leaf': 10, 'max_features': 'sqrt', 'random_state': 42, 'n_jobs': 5, 'class_weight': 'balanced'}
+
+Cross-validation (3 time-based folds, selection metric: f1)
+
+ fold  threshold  train  validation   gap  accuracy  balanced_accuracy  precision  recall    f1  fbeta_2  roc_auc  average_precision
+    1      0.390  0.850       0.750 0.101     0.696              0.691      0.649   0.887 0.750    0.827    0.826              0.854
+    2      0.430  0.846       0.770 0.076     0.742              0.737      0.752   0.789 0.770    0.781    0.819              0.858
+    3      0.410  0.853       0.791 0.062     0.731              0.701      0.749   0.839 0.791    0.819    0.810              0.871
+
+                   mean   std
+accuracy          0.723 0.024
+balanced_accuracy 0.709 0.024
+precision         0.717 0.059
+recall            0.838 0.049
+f1                0.770 0.021
+fbeta_2           0.809 0.024
+roc_auc           0.818 0.008
+average_precision 0.861 0.009
+
+f1: train-validation gap mean = +0.080
+
+Each validation threshold was selected on inner time folds of its training window. The final threshold uses training predictions across folds (rule=all).
+Mean validation f1: 0.77038. Configured model threshold: 0.40.
+No-model floor (class proportion for everyone, same folds): f1 = 0.715 at threshold 0.50
+
+Validation predictions of all folds (threshold: 0.39, 0.43, 0.41):
+
+        predicted 0  predicted 1
+true 0          664          482
+true 1          235         1207
+
+              precision    recall  f1-score   support
+
+           0       0.74      0.58      0.65      1146
+           1       0.71      0.84      0.77      1442
+
+    accuracy                           0.72      2588
+   macro avg       0.73      0.71      0.71      2588
+weighted avg       0.73      0.72      0.72      2588
+
+
+Validation errors by purchase history:
+                 purchases  errors  missed_returns  false_alarms  error_rate
+prior purchases                                                             
+0-1                    228      71              35            36       31.1%
+2-19                  1069     377             166           211       35.3%
+20-49                  781     223              34           189       28.6%
+50+                    510      46               0            46        9.0%
+Final model: random_forest refit on all 6469 training rows; decision threshold 0.40.
+
+Scoreboard:
+            run                  model  tuned   imputer feature_selection  threshold threshold_rule    f1   std  untuned  floor
+20261218_151340          random_forest  False    median               off      0.440            all 0.771 0.024    0.771  0.715
+20261219_133424          random_forest  False    median               off      0.400            all 0.770 0.021    0.770  0.715
+20261205_185450          random_forest   True    median               off      0.380            NaN 0.768 0.023    0.752  0.715
+20261206_150530          random_forest   True    median               off      0.380            all 0.768 0.023    0.752  0.715
+20261206_140948          random_forest   True    median               off      0.380            all 0.768 0.023    0.752  0.715
+20261206_200843          random_forest   True    median               off      0.380            all 0.768 0.023    0.752  0.715
+20261207_130942          random_forest   True    median               off      0.380            all 0.768 0.023    0.752  0.715
+20261209_193303          random_forest   True    median               off      0.380            all 0.768 0.023    0.752  0.715
+20261206_190051          random_forest   True    median               off      0.380            all 0.768 0.023    0.752  0.715
+20261206_183810          random_forest   True    median               off      0.370            all 0.768 0.019    0.756  0.715
+20261206_174112          random_forest   True    median               off      0.400            all 0.767 0.022    0.755  0.715
+20261206_175022          random_forest   True    median               off      0.400            all 0.766 0.024    0.755  0.715
+20261206_183006          random_forest   True    median               off      0.380            all 0.766 0.022    0.756  0.715
+20261207_125157          random_forest   True iterative               off      0.380            all 0.766 0.022    0.753  0.715
+20261206_193855          random_forest   True    median               off      0.390            all 0.766 0.018    0.758  0.715
+20261205_181822          random_forest   True    median               off      0.390            NaN 0.765 0.023    0.755  0.715
+20261205_202557         voting(rf+hgb)   True    median               off      0.350            all 0.765 0.013    0.752  0.715
+20261214_122549          random_forest  False    median               off      0.420            all 0.765 0.026    0.765  0.715
+20261214_190558          random_forest  False    median               off      0.420            all 0.765 0.026    0.765  0.715
+20261214_121426          random_forest  False    median               off      0.420            all 0.765 0.026    0.765  0.715
+20261206_180127          random_forest   True    median               off      0.380            all 0.764 0.024    0.758  0.715
+20261214_141420          random_forest  False    median      probe (mean)      0.420            all 0.764 0.027    0.764  0.715
+20261205_180332          random_forest   True    median               off      0.380            NaN 0.764 0.020    0.753  0.715
+20261213_105603                xgboost   True    median      probe (mean)      0.380            all 0.763 0.023    0.760  0.715
+20261209_154855               catboost   True    median               off      0.360            all 0.763 0.031    0.748  0.715
+20261206_144107          random_forest   True    median               off      0.380            all 0.763 0.022    0.752  0.715
+20261204_174108          random_forest   True    median               off      0.400            NaN 0.762 0.024    0.757  0.715
+20261204_220828          random_forest   True    median               off      0.380            NaN 0.762 0.022    0.758  0.715
+20261204_222640          random_forest   True    median               off      0.380            NaN 0.762 0.022    0.758  0.715
+20261206_142339          random_forest   True    median               off      0.380            all 0.762 0.017    0.758  0.715
+20261206_140303          random_forest   True    median               off      0.400            all 0.762 0.027    0.752  0.715
+20261204_224202          random_forest   True    median               off      0.400            NaN 0.762 0.019    0.758  0.715
+20261214_035050          random_forest   True    median               off      0.360            all 0.762 0.025    0.763  0.715
+20261205_201315  oblique_random_forest   True    median               off      0.430            NaN 0.762 0.024    0.764  0.715
+20261204_214502          random_forest   True    median               off      0.360            NaN 0.761 0.031    0.762  0.715
+20261213_000049          random_forest   True    median               off      0.370            all 0.761 0.025    0.763  0.715
+20261207_122843          random_forest   True    median      probe (mean)      0.360            all 0.761 0.019    0.753  0.715
+20261205_191537          random_forest   True    median               off      0.370            all 0.760 0.022    0.760  0.715
+20261206_141549          random_forest   True    median               off      0.390            all 0.760 0.031    0.755  0.715
+20261205_200956  oblique_random_forest   True    median               off      0.440            all 0.758 0.025    0.761  0.715
+20261205_192316          random_forest   True    median       min_votes 1      0.390            all 0.758 0.018    0.757  0.715
+20261204_174338 hist_gradient_boosting   True    median               off      0.340            NaN 0.758 0.028    0.741  0.715
+20261205_171802  oblique_random_forest   True    median               off      0.440            NaN 0.758 0.024    0.764  0.715
+20261206_145301            extra_trees   True    median               off      0.390            all 0.758 0.031    0.751  0.715
+20261206_143551          random_forest   True    median               off      0.400            all 0.757 0.028    0.753  0.715
+20261205_184752          random_forest   True    median               off      0.400            NaN 0.756 0.030    0.754  0.715
+20261205_163759  oblique_random_forest   True    median               off      0.440            NaN 0.756 0.026    0.764  0.715
+20261204_190923 hist_gradient_boosting   True    median       min_votes 2      0.400            NaN 0.756 0.024    0.741  0.715
+20261205_165334  oblique_random_forest   True    median               off      0.430            NaN 0.756 0.026    0.764  0.715
+20261204_173519            naive_bayes   True    median               off      0.380            NaN 0.756 0.025    0.699  0.715
+20261204_185947          random_forest   True    median       min_votes 2      0.370            NaN 0.755 0.028    0.757  0.715
+20261204_221447          random_forest   True    median       min_votes 2      0.370            NaN 0.755 0.020    0.755  0.715
+20261205_190856          random_forest   True    median               off      0.380           last 0.754 0.033    0.747  0.715
+20261204_175416                xgboost   True    median               off      0.440            NaN 0.753 0.031    0.737  0.715
+20261204_192454                xgboost   True    median       min_votes 1      0.410            NaN 0.752 0.017    0.731  0.715
+20261205_195149 hist_gradient_boosting   True    median               off      0.350            all 0.751 0.018    0.743  0.715
+20261204_212850          random_forest   True    median               off      0.400            NaN 0.748 0.043    0.766  0.715
+20261204_180619               adaboost   True    median               off      0.350            NaN 0.747 0.033    0.756  0.715
+20261204_185043            naive_bayes   True    median       min_votes 1      0.670            NaN 0.747 0.031    0.750  0.715
+20261204_193350               adaboost   True    median       min_votes 1      0.410            NaN 0.742 0.044    0.755  0.715
+20261206_145850                    mlp   True    median               off      0.410            all 0.741 0.021    0.763  0.715
+20261204_164330    logistic_regression   True    median               off      0.490            NaN 0.735 0.035    0.760  0.715
+20261204_183255    logistic_regression   True    median       min_votes 1      0.490            NaN 0.734 0.035    0.766  0.715
