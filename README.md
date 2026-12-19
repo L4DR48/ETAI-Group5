@@ -507,7 +507,17 @@ These figures come from the official Random Forest run `20261218_151340`. With `
 | `country_or_region` | 0.0004 ± 0.0006 | 0.0009 |
 | `island_missing` | 0.0010 ± 0.0007 | 0.0028 |
 
-The joint feature comparison in notebook 04 §8.2 found a **0.00604** mean F1 gain when adding country and region to V13. It cannot attribute that gain to either field alone.
+The joint feature comparison in notebook 04 §8.2 found a **0.00604** mean F1 gain when adding country and region to V13. It cannot attribute that gain to either field alone, so we also tested the country on its own.
+
+**Removing the country.** We reran V44 without `country_or_region` and changed nothing else ([run `20261218_213144`](results/classification/ablation/run_20261218_213144.txt), same periods, seed and threshold rule). To reproduce it, delete `country_or_region` from `preprocessing.categorical_features` in `config.yaml` and run `python main.py` (without `--save-best`, so the official model is untouched). We decided beforehand that this run documents the feature and does not replace V44.
+
+| Model | F1 per period | Mean F1 | Mean ROC AUC |
+|---|---|---:|---:|
+| V13 (no geography) | 0.7400 · 0.7632 · 0.7912 | 0.76481 | 0.81823 |
+| V44 without `country_or_region` | 0.7361 · 0.7719 · 0.7886 | 0.76553 | 0.81980 |
+| V44 | 0.7453 · 0.7735 · 0.7937 | 0.77085 | 0.81898 |
+
+Without the country, F1 fell in all three periods, back to the V13 level, yet ROC AUC rose slightly. ROC AUC does not depend on the threshold, and it shows that the three models rank purchases almost equally well (within 0.0016). Most of the F1 differences come from the threshold each period selects on its earlier splits: 0.37, 0.44 and 0.39 for V44, against 0.34, 0.35 and 0.41 without the country. So we read the geography gain as small and uncertain: F1 differences of about 0.005 are within what threshold selection alone can produce. V44 stays the submitted model, but its advantage over V13 should not be overstated.
 
 ![V44 SHAP contributions for individual test purchases, coloured by feature value](results/classification/final/explain_20261218_151340/shap_beeswarm.png)
 
@@ -533,7 +543,7 @@ Use the score to identify purchases worth reviewing. For example, a long usual g
 
 ## Explaining the Ridge spend model
 
-These figures explain the official Ridge (run `20261217_212515`). We rebuilt it with `python main_regression.py` and `regression.explain.enabled: true` (run `20261218_203837`). The rebuild selected the same penalty (`alpha = 182.57`) and gives the same spend for all 683 predicted returners (largest difference €0.00), so it explains the submitted spend file. The [final figures](results/regression/final/explain_20261217_212515/) are saved alongside the Ridge report.
+These figures explain the official Ridge (run `20261217_212515`). We rebuilt it with `python main_regression.py` and `regression.explain.enabled: true` ([run `20261218_203837`](results/regression/final/run_20261218_203837.txt)). The rebuild selected the same penalty (`alpha = 182.57`) and gives the same spend for all 683 predicted returners (largest difference €0.00), so it explains the submitted spend file. The [final figures](results/regression/final/explain_20261217_212515/) are saved alongside the Ridge report.
 
 **What is explained.** SHAP and LIME explain the Ridge estimate, before the nonpositive fallback and the 50/50 annual rule. The rule half needs no explanation: when annual spend is positive, the delivered amount is the average of the Ridge estimate and `spend_365d / 4`. SHAP uses LinearExplainer, so the contributions add up exactly to each Ridge estimate. The reference, the average Ridge estimate over the training returners, is **€1,399.05**.
 

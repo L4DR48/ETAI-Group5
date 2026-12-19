@@ -225,7 +225,7 @@ data/processed/
 
 
 .DS_Store
-# Only reviewed scoreboards and final results are shared.
+# Only reviewed scoreboards, final results and ablation reports are shared.
 results/*
 !results/classification/
 !results/regression/
@@ -233,6 +233,7 @@ results/*/*
 !results/classification/runs_classification.csv
 !results/regression/runs_regression.csv
 !results/*/final/
+!results/*/ablation/
 models/*
 !models/best/
 models/best/*
