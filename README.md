@@ -108,7 +108,7 @@ Run the additional checks individually. These scripts are separate from unit tes
 |---|---|
 | `python tests/check_client.py` | Agreement between the client interface and batch predictions using the official models. Takes about 5 minutes. |
 | `python tests/check_regression.py` | Returner IDs, spending amounts and agreement with single-purchase predictions |
-| `python tests/check_cleaning.py` | Agreement with the cleaned CSVs from notebook 01 (run it first, otherwise that part is skipped). Takes about 10 minutes. |
+| `python tests/check_cleaning.py` | Agreement with the cleaned CSVs from notebook 01 (run notebook 01 first, otherwise that part is skipped). Takes about 10 minutes. |
 | `python tests/check_preprocessor.py` | Preprocessing behaviour |
 | `python tests/check_selection.py` | Feature selectors |
 
@@ -262,7 +262,7 @@ region uses cross-fitted target encoding.
 On identical time splits, mean F1 rose from **0.76481** to **0.77085**.
 The gain was positive in all three periods. We compared several variants
 on these periods, so the improvement may be optimistic. See
-[notebook 04, Section 8.2](notebooks/04_feature_engineering.ipynb).
+[notebook 04 §8.2](notebooks/04_feature_engineering.ipynb).
 The four new spending features remain exclusive to Ridge.
 
 V44 keeps the balanced Random Forest at 200 trees, depth 19, at least 10 samples per
@@ -288,7 +288,7 @@ For each period, the training window ends more than 90 days before validation. W
 
 **Why feature selection stays off.** In [notebook 05 §7](notebooks/05_preprocessing.ipynb), requiring one vote gave the highest mean F1 (0.77162), a gain of 0.00077. It helped in the first period and lost ground in both later periods. The probe scored 0.77113. We kept the fixed inputs because no alternative improved F1 in all three periods. V44 uses median imputation, mixed encoding and no anomaly score.
 
-**Invoice columns left out.** `Total Bruto` and `Total Liquido` follow from `Total a Pagar`, discounts and tax through the invoice equations ([notebook 01 §4](notebooks/01_data_cleaning.ipynb)), and they rank almost exactly like `Total a Pagar` ([notebook 04 §9](notebooks/04_feature_engineering.ipynb)). Tax and cost enter V44 as the ratios `tax_rate` and `cost_fraction`. To test the other six raw columns (`Total Imp_`, `Total Portes`, `Total Desc_ Global`, `Custo`, `N_ Detalhes` and `invoice_count_current_purchase`), we added them back to V44 with their earlier log1p and capping and changed nothing else ([run `20261219_133424`](results/classification/ablation/run_20261219_133424.txt)). Mean F1 fell from 0.77085 to 0.77038: it rose in the first period (0.7495 vs 0.7453) and fell in the other two (0.7702 vs 0.7735 and 0.7914 vs 0.7937). Mean ROC AUC was 0.818, against 0.819 for V44. The six columns improved F1 in only one period, so they stay out.
+**Invoice columns left out.** `Total Bruto` and `Total Liquido` follow from `Total a Pagar`, discounts and tax through the invoice equations ([notebook 01 §4](notebooks/01_data_cleaning.ipynb)), and they rank almost exactly like `Total a Pagar` ([notebook 04 §9](notebooks/04_feature_engineering.ipynb)). Tax and cost enter V44 as the ratios `tax_rate` and `cost_fraction`. To test the other six raw columns (`Total Imp_`, `Total Portes`, `Total Desc_ Global`, `Custo`, `N_ Detalhes` and `invoice_count_current_purchase`), we added them back to V44 with their earlier log1p and capping and changed nothing else ([run `20261219_133424`](results/classification/ablation/run_20261219_133424.txt)). Mean F1 fell from 0.77085 to 0.77038: it rose in the first period (0.750 vs 0.745) and fell in the other two (0.770 vs 0.774 and 0.791 vs 0.794). Mean ROC AUC was 0.818, against 0.819 for V44. The six columns improved F1 in only one period, so they stay out.
 
 Compared with the [historical V13 file](submissions/ATI_Group_05_Version13.csv), V44 changes 45 of 986 decisions. It switches 41 purchases from 1 to 0 and four from 0 to 1. This reduces the number of purchases selected for a spend forecast from **720 to 683**. The two classifiers agree on 679 positive purchases.
 
@@ -378,7 +378,7 @@ columns to keep. It then refits on the full training window with that fraction.
 
 After the initial comparison, we changed how Ridge handles zero or negative estimates. It uses a positive `spend_365d / 4` when available and the training median otherwise. With the original inputs, this brought mean validation RMSE to €2,125.76. We kept this fallback in all four comparisons below.
 
-The official Ridge run `20261217_212515` uses 34 inputs. `spend_30d` is dropped inside the pipeline as for the classifier, so Ridge uses 33. Four are specific to spending. `annual_sin` and `annual_cos` allow the effect of annual spend to vary through the year. `recent_excess` compares recent spending with the amount implied by the customer's usual basket. `historical_pace` converts prior lifetime spending to a 90-day rate. [Notebook 04 §10](notebooks/04_feature_engineering.ipynb) gives the formulas and comparisons.
+The official Ridge run `20261217_212515` has 34 inputs. `spend_30d` is dropped inside the pipeline as for the classifier, so Ridge uses 33. Four are specific to spending. `annual_sin` and `annual_cos` allow the effect of annual spend to vary through the year. `recent_excess` compares recent spending with the amount implied by the customer's usual basket. `historical_pace` converts prior lifetime spending to a 90-day rate. [Notebook 04 §10](notebooks/04_feature_engineering.ipynb) gives the formulas and comparisons.
 
 With the four extra features alone, mean validation RMSE fell to €2,047.75, a reduction of €78.01.
 
@@ -529,9 +529,9 @@ The joint feature comparison in notebook 04 §8.2 found a **0.00604** mean F1 ga
 |---|---|---:|---:|
 | V13 (no geography) | 0.740 · 0.763 · 0.791 | 0.76481 | 0.818 |
 | V44 without `country_or_region` | 0.736 · 0.772 · 0.789 | 0.76553 | 0.820 |
-| V44 | 0.745 · 0.776 · 0.794 | 0.77085 | 0.819 |
+| V44 | 0.745 · 0.774 · 0.794 | 0.77085 | 0.819 |
 
-Without the country, F1 fell in all three periods, back to the V13 level, yet ROC AUC rose slightly. ROC AUC does not depend on the threshold, and it shows that the three models rank purchases almost equally well (within 0.0016). Most of the F1 differences come from the threshold each period selects on its earlier splits: 0.37, 0.44 and 0.39 for V44, against 0.34, 0.35 and 0.41 without the country. So we read the geography gain as small and uncertain: F1 differences of about 0.005 are within what threshold selection alone can produce. V44 stays the submitted model, but its advantage over V13 should not be overstated.
+Without the country, F1 fell in all three periods, back to about the V13 level on average, yet ROC AUC rose slightly. ROC AUC does not depend on the threshold, and it shows that the three models rank purchases almost equally well (within 0.0016). Most of the F1 differences come from the threshold each period selects on its earlier splits: 0.37, 0.44 and 0.39 for V44, against 0.34, 0.35 and 0.41 without the country. So we read the geography gain as small and uncertain: F1 differences of about 0.005 are within what threshold selection alone can produce. V44 stays the submitted model, but its advantage over V13 should not be overstated.
 
 ![V44 SHAP contributions for individual test purchases, coloured by feature value](results/classification/final/explain_20261218_151340/shap_beeswarm.png)
 
