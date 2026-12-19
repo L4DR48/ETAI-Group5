@@ -198,6 +198,12 @@ Each task has a Git-ignored `local/` folder for new reports, plots and scores. T
 
 ## Repurchase classifier: V44 Random Forest
 
+V44 predicts, for every purchase, whether the customer will buy again within 90 days. It trains on all **6,469** cleaned training purchases, first purchases included, and uses **37 inputs**: 27 numeric (the purchase's own values, the purchase history, the rolling counts and spend, and the engineered `gap_ratio`, `past_repeat_rate` and seasonal features) and 10 categories, including `country_or_region` and `commercial_region` from `clientes.csv`. `random_noise` and the invoice totals that follow from other columns are left out. A probability of at least **0.44** counts as a return. On `test.csv` this selects 683 of 986 purchases, and only those receive a spend estimate from Ridge.
+
+### How the classifier models were assessed
+
+We select models by **F1 on the positive class** (`repeat_purchase_90d = 1`), because the Kaggle competition scores submissions with it. F1 combines precision and recall for returning customers, so a model cannot score well by predicting the majority class (56% of training purchases are followed by a return). F1 depends on the decision threshold, so we choose the threshold rather than fixing it at 0.5: within each validation period it is selected on three earlier splits, which keeps the reported F1 free of threshold tuning on its own labels. The selected thresholds (0.37–0.44) are below 0.5 because missing a return costs F1 more than a false alarm at this base rate. We also report **ROC AUC**, which does not depend on the threshold and measures how well the model ranks returners above non-returners. When two models differ in F1 but not in ROC AUC, the difference comes from where the threshold falls, not from better predictions.
+
 ### Initial model comparison
 
 We first compared six classifiers on the same three chronological validation periods. Each was tuned, with robust scaling, median imputation and no feature selection. The table shows mean F1 across the periods. This early comparison used the inputs available then, so the scores are lower than V44's. The [run log](results/classification/runs_classification.csv) records every run.
