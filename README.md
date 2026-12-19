@@ -200,7 +200,7 @@ Each task has a Git-ignored `local/` folder for new reports, plots and scores. T
 
 ## Repurchase classifier: V44 Random Forest
 
-V44 predicts, for every purchase, whether the customer will buy again within 90 days. It trains on all **6,469** cleaned training purchases, first purchases included, and has **37 inputs**: 27 numeric (the purchase's own values, the purchase history, the rolling counts and spend, and the engineered `gap_ratio`, `past_repeat_rate` and seasonal features) and 10 categories, including `country_or_region` and `commercial_region` from `clientes.csv`. Inside the pipeline, spend_30d is dropped as a near-duplicate of another column (|Spearman| > 0.95), so the forest uses 36. `random_noise` and the invoice totals that follow from other columns are left out. A probability of at least **0.44** counts as a return. On `test.csv` this selects 683 of 986 purchases, and only those receive a spend estimate from Ridge.
+V44 predicts, for every purchase, whether the customer will buy again within 90 days. It trains on all **6,469** cleaned training purchases, first purchases included, and has **37 inputs**: 27 numeric (the purchase's own values, the purchase history, the rolling counts and spend, and the engineered `gap_ratio`, `past_repeat_rate` and seasonal features) and 10 categories, including `country_or_region` and `commercial_region` from `clientes.csv`. Inside the pipeline, `spend_30d` is dropped as a near-duplicate of another column (|Spearman| > 0.95), so the forest uses 36. `random_noise` and the invoice totals that follow from other columns are left out. A probability of at least **0.44** counts as a return. On `test.csv` this selects 683 of 986 purchases, and only those receive a spend estimate from Ridge.
 
 ### How the classifier models were assessed
 
@@ -279,10 +279,10 @@ For each period, the training window ends more than 90 days before validation. W
 
 | Period | Training rows | Validation rows | Threshold | F1 | ROC AUC |
 |---|---:|---:|---:|---:|---:|
-| Jul 2021 – Oct 2022 | 3,709 | 848 | 0.37 | 0.74532 | 0.82397 |
-| Oct 2022 – Dec 2023 | 4,586 | 871 | 0.44 | 0.77353 | 0.82218 |
-| Dec 2023 – Feb 2025 | 5,359 | 869 | 0.39 | 0.79371 | 0.81080 |
-| **Mean** | | | | **0.77085** | **0.81898** |
+| Jul 2021 – Oct 2022 | 3,709 | 848 | 0.37 | 0.745 | 0.824 |
+| Oct 2022 – Dec 2023 | 4,586 | 871 | 0.44 | 0.774 | 0.822 |
+| Dec 2023 – Feb 2025 | 5,359 | 869 | 0.39 | 0.794 | 0.811 |
+| **Mean** | | | | **0.77085** | **0.819** |
 
 **Deployment threshold.** After validation, we pooled the 2,588 out-of-fold predictions to choose **0.44** and refitted V44 on all 6,469 cleaned training purchases. The [validation F1 of 0.77085](notebooks/05_preprocessing.ipynb) uses the three thresholds chosen on earlier splits.
 
@@ -378,7 +378,7 @@ columns to keep. It then refits on the full training window with that fraction.
 
 After the initial comparison, we changed how Ridge handles zero or negative estimates. It uses a positive `spend_365d / 4` when available and the training median otherwise. With the original inputs, this brought mean validation RMSE to €2,125.76. We kept this fallback in all four comparisons below.
 
-The official Ridge run `20261217_212515` uses 34 inputs. Four are specific to spending. `annual_sin` and `annual_cos` allow the effect of annual spend to vary through the year. `recent_excess` compares recent spending with the amount implied by the customer's usual basket. `historical_pace` converts prior lifetime spending to a 90-day rate. [Notebook 04 §10](notebooks/04_feature_engineering.ipynb) gives the formulas and comparisons.
+The official Ridge run `20261217_212515` uses 34 inputs. `spend_30d` is dropped inside the pipeline as for the classifier, so Ridge uses 33. Four are specific to spending. `annual_sin` and `annual_cos` allow the effect of annual spend to vary through the year. `recent_excess` compares recent spending with the amount implied by the customer's usual basket. `historical_pace` converts prior lifetime spending to a 90-day rate. [Notebook 04 §10](notebooks/04_feature_engineering.ipynb) gives the formulas and comparisons.
 
 With the four extra features alone, mean validation RMSE fell to €2,047.75, a reduction of €78.01.
 
@@ -527,9 +527,9 @@ The joint feature comparison in notebook 04 §8.2 found a **0.00604** mean F1 ga
 
 | Model | F1 per period | Mean F1 | Mean ROC AUC |
 |---|---|---:|---:|
-| V13 (no geography) | 0.7400 · 0.7632 · 0.7912 | 0.76481 | 0.81823 |
-| V44 without `country_or_region` | 0.7361 · 0.7719 · 0.7886 | 0.76553 | 0.81980 |
-| V44 | 0.7453 · 0.7735 · 0.7937 | 0.77085 | 0.81898 |
+| V13 (no geography) | 0.740 · 0.763 · 0.791 | 0.76481 | 0.818 |
+| V44 without `country_or_region` | 0.736 · 0.772 · 0.789 | 0.76553 | 0.820 |
+| V44 | 0.745 · 0.776 · 0.794 | 0.77085 | 0.819 |
 
 Without the country, F1 fell in all three periods, back to the V13 level, yet ROC AUC rose slightly. ROC AUC does not depend on the threshold, and it shows that the three models rank purchases almost equally well (within 0.0016). Most of the F1 differences come from the threshold each period selects on its earlier splits: 0.37, 0.44 and 0.39 for V44, against 0.34, 0.35 and 0.41 without the country. So we read the geography gain as small and uncertain: F1 differences of about 0.005 are within what threshold selection alone can produce. V44 stays the submitted model, but its advantage over V13 should not be overstated.
 
