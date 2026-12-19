@@ -78,7 +78,7 @@ Load only trusted model files. If the official files are missing, mixed across r
 | [results/](results/) | Run logs, final reports and explanation plots for both tasks |
 | [scripts/](scripts/) | Optional helpers for validation probabilities and LIME stability |
 | [tests/](tests/) | Unit tests and separate consistency checks |
-| [docs/](docs/) | Streamlit screenshots and Ridge regression explanation figures |
+| [docs/](docs/) | Streamlit screenshots |
 
 ### Notebooks
 
@@ -420,6 +420,8 @@ Changing the customer or the date clears the previous result. Under **More detai
 The history editor checks the 30, 90, 180 and 365-day windows together. For
 example, a purchase 20 days ago must appear in all four windows.
 
+![New purchase page with a prediction and the segment map](docs/app_new_purchase.png)
+
 **Batch file** scores every purchase independently. The campaign planner then
 keeps one row per customer, using the latest date and the highest purchase ID
 on that date. It ranks these customers by their return probability, lowest first,
@@ -427,6 +429,8 @@ and rounds the requested number up. For the supplied test file, 20% selects
 42 of 206 distinct customers from 986 purchases. **Use test.csv** loads that file
 without an upload. Selecting a row of the table opens that purchase with the same
 cards and tabs as New purchase, and the same probability as the table.
+
+![Batch file page scoring test.csv, with a selected purchase](docs/app_batch_file.png)
 
 For each selected customer, the planner uses the non-return rate in the
 corresponding validation score group. Adding these rates estimates the number
@@ -436,6 +440,8 @@ for similar scores over time. The data cannot tell us how an incentive would
 change those outcomes. The spend metric averages probability-weighted spend
 across selected customers.
 
+![Campaign planner at 20% of customers](docs/app_campaign_planner.png)
+
 **Customers** describes the customers of `clientes.csv` by country, region, island
 and first year, with filters. It compares them with what happened after their
 `train.csv` purchases and with the predictions for `test.csv`, and lists the
@@ -443,15 +449,21 @@ customers at risk. Groups with fewer than 30 purchases are greyed out. The class
 uses country, commercial region and the missing-island flag. Only the flag
 enters the spend model.
 
+![Customers page by country, region, island and first year](docs/app_customers.png)
+
 **About the model** shows the saved run's validation scores and calibration. It also identifies inputs removed because they closely track another feature.
 The chart compares predicted and observed return rates for groups of validation
 purchases. The app checks both the run ID and file integrity. Restore the official folder
 from one commit if they disagree. The optional `scripts/make_oof.py` helper
 rebuilds only a local fixed-model CSV.
 
+![About the model page with the validation scores](docs/app_about_model.png)
+
+![Calibration chart of the validation probabilities](docs/app_calibration.png)
+
 ## Explaining the V44 classifier
 
-These figures come from the official Random Forest run `20261218_151340`. With `explain.enabled` set to `true`, `python main.py` writes new figures to `results/classification/local/explain_<run>/`. The [final figures](results/classification/final/explain_20261218_151340/) are saved alongside the V44 report. The older figures under `docs/explain/` describe V13.
+These figures come from the official Random Forest run `20261218_151340`. With `explain.enabled` set to `true`, `python main.py` writes new figures to `results/classification/local/explain_<run>/`. The [final figures](results/classification/final/explain_20261218_151340/) are saved alongside the V44 report.
 
 ### What drives the model overall
 
