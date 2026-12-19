@@ -5,7 +5,6 @@ scikit-learn==1.9.1
 scipy==1.18.1
 PyYAML==6.0.3
 optuna==5.0.0
-category-encoders>=2.6
 xgboost>=2.0
 catboost>=1.2
 joblib>=1.3

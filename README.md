@@ -174,6 +174,26 @@ matches the output from a fresh checkout.
 
 Each task has a Git-ignored `local/` folder for new reports, plots and scores. The terminal scoreboard includes both local and reviewed runs. The shared CSVs and `final/` folders are reviewed snapshots. When promoting a new official model, update its shared results and check the run ID against [metadata.json](models/best/metadata.json).
 
+## Data cleaning
+
+[Notebook 01](notebooks/01_data_cleaning.ipynb) checks every purchase column against the purchase history, and [notebook 02](notebooks/02_customer_data_cleaning.ipynb) checks `clientes.csv`. The training and prediction scripts apply the same cleaning through `src/cleaning.py`.
+
+- **Empty rows and duplicates.** 65 training rows contain only `ID`, `customer_id` and the target. We remove them, and no prediction is lost because `test.csv` has none. The only 10 duplicates are among these rows, so every remaining row is a distinct purchase.
+- **History values.** We repair a value only when the customer's purchase history confirms it. The remaining gaps go to the imputer inside the pipeline.
+
+| Column | Problem (train / test) | Treatment |
+|---|---|---|
+| `prior_mean_purchase_value` | `1e9` placeholders, sign flips and inflated values (78 / 11); missing (194 / 30) | Recomputed as total prior spend / prior purchase count |
+| `prior_max_purchase_value` | Impossible given the total, minimum or standard deviation (48 / 7) | Restored from the history: all 48 in train, 2 of 7 in test |
+| `spend_365d` | Invalid (70 / 11); missing (195 / 30) | Recovered: all 265 in train, 30 of 41 in test |
+| `days_since_previous_purchase` | `-4` (16 / 2); missing despite a previous purchase (193 / 30) | Rebuilt from the tenure or the purchase dates |
+| `prior_mean_gap_days` | `-4` (16 / 2); missing despite 2+ previous purchases (195 / 30) | Rebuilt the same way |
+
+- **Invoice totals.** Gross − discounts = net and net + tax = amount payable hold on every row within €0.02, so no monetary column needed correcting.
+- **Missing spend targets.** Of 196 purchases followed by a return but without `spend_next_90d`, 135 are recovered from later purchases whose full 90 days fall inside the training data. The other 61 still count for classification and are left out of the spend model.
+- **Categories.** The anonymised labels keep only their number, as text, and are encoded as categories, never as numbers.
+- **`random_noise`.** It shows no association with either target: Spearman ρ = −0.008 (p = 0.51) with a return and 0.014 (p = 0.40) with spend among returners ([notebook 04 §7](notebooks/04_feature_engineering.ipynb)). Both final models leave it out. The optional probe selector uses it only as a reference for discarding weaker columns.
+
 ## Repurchase classifier: V44 Random Forest
 
 ### Initial model comparison
@@ -467,7 +487,7 @@ These figures come from the official Random Forest run `20261218_151340`. With `
 
 ### What drives the model overall
 
-**Permutation importance** measures the drop in validation ROC AUC when a feature is shuffled. Each period uses a model fitted on its earlier training rows, with five shuffles per feature. **SHAP** measures how much each input moves an individual probability away from a reference value. We average absolute contributions over 300 test purchases and combine one-hot levels by their original feature.
+**Permutation importance** is the drop in validation ROC AUC, with a model fitted on each period's earlier training rows and five shuffles per feature. **SHAP** is the mean absolute contribution over 300 test purchases, in probability units, with one-hot levels combined into their original feature.
 
 ![V44 permutation importance on validation periods and mean absolute SHAP on 300 test purchases](results/classification/final/explain_20261218_151340/rankings.png)
 
@@ -495,7 +515,7 @@ Higher annual purchase counts, higher annual spending and shorter usual gaps gen
 
 ### Two classifier test purchases
 
-Both examples use the **0.44** deployment threshold. SHAP contributions are in probability units. **LIME** fits a small linear model around a purchase. Its local R² measures agreement with the forest around that example, independently of Ridge’s spending R².
+Both examples use the **0.44** deployment threshold. SHAP contributions are in probability units. LIME's R² is its local fit to the forest around each purchase, not Ridge's spending R².
 
 ![V44 explanation for purchase 10000418, classified as a return](results/classification/final/explain_20261218_151340/row_10000418.png)
 
@@ -515,11 +535,11 @@ Use the score to identify purchases worth reviewing. For example, a long usual g
 
 These figures explain the official Ridge (run `20261217_212515`). We rebuilt it with `python main_regression.py` and `regression.explain.enabled: true` (run `20261218_203837`). The rebuild selected the same penalty (`alpha = 182.57`) and gives the same spend for all 683 predicted returners (largest difference €0.00), so it explains the submitted spend file. The [final figures](results/regression/final/explain_20261217_212515/) are saved alongside the Ridge report.
 
-**What is explained.** SHAP and LIME explain the Ridge estimate, before the nonpositive fallback and the 50/50 annual rule. The rule half needs no explanation: when annual spend is positive, the delivered amount is the average of the Ridge estimate and `spend_365d / 4`. Because Ridge is linear, SHAP (LinearExplainer) is exact here: each contribution is the coefficient times the distance from the average training returner, and the contributions add up to the estimate. The reference, the average Ridge estimate over the training returners, is **€1,399.05**.
+**What is explained.** SHAP and LIME explain the Ridge estimate, before the nonpositive fallback and the 50/50 annual rule. The rule half needs no explanation: when annual spend is positive, the delivered amount is the average of the Ridge estimate and `spend_365d / 4`. SHAP uses LinearExplainer, so the contributions add up exactly to each Ridge estimate. The reference, the average Ridge estimate over the training returners, is **€1,399.05**.
 
 ### What drives the spend estimate
 
-**Permutation importance** measures the increase in validation RMSE, in euros, when a feature is shuffled. Each period uses a model fitted on its earlier returners, with five shuffles per feature. **SHAP** averages absolute contributions over 300 test purchases.
+**Permutation importance** is the increase in validation RMSE in euros, with a model fitted on each period's earlier returners and five shuffles per feature. **SHAP** is the mean absolute contribution over 300 test purchases.
 
 ![Ridge permutation importance on validation periods and mean absolute SHAP on 300 test purchases](results/regression/final/explain_20261217_212515/rankings.png)
 

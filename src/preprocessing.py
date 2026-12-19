@@ -9,6 +9,7 @@ Everything learned is fitted on the training rows only; only target encoding use
 from functools import partial
 
 import numpy as np
+import pandas as pd
 import yaml
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
@@ -169,10 +170,31 @@ def to_object(X):
     return X.astype(object).where(X.notna(), np.nan)
 
 
+class LevelCounts(TransformerMixin, BaseEstimator):
+    """Count encoding: each level becomes the number of training rows with that level, and a level
+    not seen in training becomes 0. Missing values never reach it: the categorical branch first
+    turns them into the level "missing". Gives the same values as category_encoders' CountEncoder
+    with handle_unknown=0, without the extra dependency."""
+
+    def fit(self, X, y=None):
+        X = pd.DataFrame(X)
+        self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        self.n_features_in_ = X.shape[1]
+        self.counts_ = {col: X[col].value_counts(dropna=False) for col in X.columns}
+        return self
+
+    def transform(self, X):
+        X = pd.DataFrame(X, columns=self.feature_names_in_) if not isinstance(X, pd.DataFrame) else X
+        return pd.DataFrame({col: X[col].map(self.counts_[col]).fillna(0).to_numpy(dtype=float)
+                             for col in self.feature_names_in_}, index=X.index)
+
+    def get_feature_names_out(self, input_features=None):
+        return self.feature_names_in_
+
+
 def count_encoder():
-    """Each level -> its number of training rows (unknown and missing levels -> 0)."""
-    from category_encoders import CountEncoder      # imported here: only the "count" encoder needs it
-    return CountEncoder(handle_unknown=0, handle_missing=0)
+    """Each level -> its number of training rows (unknown levels -> 0)."""
+    return LevelCounts()
 
 
 def categoricals_by_levels(X, columns, min_levels, many):

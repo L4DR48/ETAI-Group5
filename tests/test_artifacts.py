@@ -1,5 +1,7 @@
 """Model release rules. No training or changes to the project's models."""
 from argparse import Namespace
+from contextlib import redirect_stdout
+import io
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -13,6 +15,11 @@ from src.artifacts import (OOF, MANIFEST, best_dir, data_hashes, load_official, 
 
 class OfficialModels(unittest.TestCase):
     def setUp(self):
+        # promote() reports each release on the terminal. These tests only release to a temporary
+        # folder, so silence it: "Official ... updated" here never refers to the project's models.
+        quiet = redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
